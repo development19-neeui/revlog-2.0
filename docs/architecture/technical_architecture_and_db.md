@@ -1,0 +1,280 @@
+# RevLog 2.0 — Industrial Technical Architecture & Database Design
+
+**Status:** Finalized for Implementation  
+**Stack:** Angular (Latest Stable, Standalone + PWA) • NestJS (TypeScript) • Supabase (PostgreSQL, JSONB, Auth, Storage, Realtime, `pg_cron`)  
+**CI/CD & Hosting:** GitHub Actions • Vercel (Frontend & API) • Supabase Cloud  
+**IDE & Workflow:** Google Antigravity IDE (AI Pro)  
+**Source of Truth:** `@docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md` (Read-Only)
+
+---
+
+## 1. High-Level System Architecture
+
+RevLog 2.0 uses a **single-repository modular monolith** with two lazy-loaded frontend surfaces (`/admin/*` for Desktop Admin Console and `/tracker/*` for iPad-first PWA), one NestJS REST API, and one Supabase PostgreSQL backend.
+
+```text
+[ iPad / Mobile PWA: /tracker/* ]      [ Desktop Web: /admin/* ]
+               \                                /
+      [ Vercel Project 1: Angular Standalone + PWA (apps/web) ]
+                               |
+                               | HTTPS (Authorization: Bearer <Supabase JWT>)
+                               v
+      [ Vercel Project 2: NestJS REST API (apps/api) ]
+        ├── SupabaseAuthGuard (Validates JWT & attaches user context)
+        ├── TenantGuard (Resolves server-verified brand_id; forwards JWT for RLS)
+        ├── RolesGuard (Multi-role RBAC & Transporter isolation)
+        └── Feature Modules (Onboarding, Master Data, DOA, Returns, Transporter, TAT, Notify)
+                               |
+               +---------------+---------------+
+               |                               |
+               v                               v
+     [ Supabase Cloud ]                [ External Services ]
+      ├── PostgreSQL (Relational+JSONB) └── Resend (Transactional Email API)
+      ├── Row Level Security (RLS)
+      ├── Supabase Auth (Google OAuth)
+      ├── Supabase Storage (<=5MB/file)
+      ├── Supabase Realtime (In-app Bell)
+      └── pg_cron (12h TAT Escalation)
+```
+
+---
+
+## 2. Database Design Strategy: Relational vs. JSONB
+
+| Storage Type | When to Use in RevLog 2.0 | Target Tables / Columns |
+| :--- | :--- | :--- |
+| **Relational Tables & Columns** | Foreign keys, multi-tenant `brand_id` isolation, indexed search/filtering, TAT aggregations, strict `CHECK` constraints, and downstream **RevLog Insights** reporting. | `brands`, `app_users`, `user_brand_memberships`, `user_roles`, `products`, `dealers`, `transporters`, `doa_rules`, `return_tickets`, `return_line_items`, `transport_records`, `warehouse_receipts`, `closure_records`, `ticket_stage_history`. |
+| **`JSONB` Columns** | Brand-specific dynamic attributes, point-in-time audit diffs, flexible vendor requirements, and notification deep-link payloads read as a single unit. | `brands.company_details`, `products.extra_attrs`, `transporters.requirements`, `custom_metadata.meta`, `ticket_activity_logs.payload`, `notifications.metadata`. |
+
+---
+
+## 3. Industrial PostgreSQL Schema (Supabase Migrations)
+
+All schema changes **must** be versioned in `supabase/migrations/*.sql` via the Supabase CLI—never edited manually in the production SQL Editor.
+
+### 3.1 Multi-Tenancy, Migration-Safe Users & Multi-Brand Support
+```sql
+CREATE TABLE brands (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  name TEXT NOT NULL,
+  location TEXT,
+  logo_url TEXT,
+  company_details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  owner_email TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')) DEFAULT 'PENDING',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Migration-safe user table: auth_user_id is nullable until first Google Sign-In
+CREATE TABLE app_users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  auth_user_id UUID UNIQUE, -- Linked via trigger to auth.users(id) on first Google OAuth login
+  legacy_mongo_id TEXT UNIQUE,
+  email TEXT UNIQUE NOT NULL,
+  full_name TEXT NOT NULL,
+  phone TEXT,
+  user_type TEXT NOT NULL CHECK (user_type IN ('SUPER_ADMIN', 'BRAND_ADMIN', 'BUSINESS_USER', 'TRANSPORTER')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Supports multi-brand membership (e.g., shared Transporters or regional Business Users)
+CREATE TABLE user_brand_memberships (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')) DEFAULT 'PENDING',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (user_id, brand_id)
+);
+
+-- Multi-role assignment per brand (e.g., Warehouse + Inspection In-charge)
+CREATE TABLE user_roles (
+  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  role_key TEXT NOT NULL, -- INITIATOR, APPROVER, WAREHOUSE_INCHARGE, INSPECTION_INCHARGE, CLOSURE_CNAF, CLOSURE_FOC, CLOSURE_WARRANTY
+  PRIMARY KEY (user_id, brand_id, role_key)
+);
+```
+
+### 3.2 Master Data, Custom Metadata & Live DOA
+```sql
+CREATE TABLE products (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  legacy_mongo_id TEXT UNIQUE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  sku TEXT NOT NULL,
+  name TEXT NOT NULL,
+  product_type TEXT,
+  category TEXT,
+  unit_price NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_price >= 0),
+  extra_attrs JSONB NOT NULL DEFAULT '{}'::jsonb,
+  UNIQUE (brand_id, sku)
+);
+
+CREATE TABLE dealers (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  legacy_mongo_id TEXT UNIQUE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  dealer_code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  company_name TEXT,
+  business_type TEXT,
+  customer_type TEXT,
+  email TEXT NOT NULL,
+  phone TEXT,
+  region TEXT NOT NULL,
+  UNIQUE (brand_id, dealer_code)
+);
+
+CREATE TABLE transporters (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  legacy_mongo_id TEXT UNIQUE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  region TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT,
+  requirements JSONB NOT NULL DEFAULT '{}'::jsonb
+);
+
+CREATE TABLE custom_metadata (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  meta_key TEXT NOT NULL, -- REGION, RETURN_TYPE, RETURN_REASON, RETURN_SUB_REASON, INCHARGE_ROLE
+  meta_value TEXT NOT NULL,
+  parent_id UUID REFERENCES custom_metadata(id) ON DELETE SET NULL,
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT true
+);
+
+CREATE TABLE doa_rules (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  region TEXT NOT NULL,
+  return_type TEXT NOT NULL,
+  return_reason TEXT NOT NULL,
+  return_sub_reason TEXT,
+  min_value NUMERIC(12,2) NOT NULL DEFAULT 0,
+  max_value NUMERIC(12,2), -- NULL = unbounded
+  approver_sequence UUID[] NOT NULL, -- Ordered app_users.id array (1..n)
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT chk_value_slab CHECK (max_value IS NULL OR max_value > min_value)
+);
+```
+
+### 3.3 Return Lifecycle, Excess-Safe Line Items, TAT & Audit Logs
+```sql
+CREATE TABLE return_tickets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  legacy_mongo_id TEXT UNIQUE,
+  return_code TEXT NOT NULL,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  dealer_id UUID NOT NULL REFERENCES dealers(id),
+  initiator_id UUID NOT NULL REFERENCES app_users(id),
+  region TEXT NOT NULL,
+  return_type TEXT NOT NULL,
+  return_reason TEXT NOT NULL,
+  return_sub_reason TEXT,
+  description TEXT,
+  initial_value NUMERIC(12,2) NOT NULL DEFAULT 0,
+  final_closed_value NUMERIC(12,2),
+  value_variance NUMERIC(12,2) GENERATED ALWAYS AS (COALESCE(final_closed_value, 0) - initial_value) STORED,
+  is_direct_to_warehouse BOOLEAN NOT NULL DEFAULT false,
+  is_incomplete_return BOOLEAN NOT NULL DEFAULT false,
+  current_stage TEXT NOT NULL CHECK (current_stage IN (
+    'APPROVAL', 'TRANSPORT_ASSIGN', 'PICKUP_PENDING', 'IN_TRANSIT',
+    'WAREHOUSE_RECEIPT', 'INSPECTION', 'CLOSURE_TYPE_PENDING', 'CLOSURE_SETTLEMENT',
+    'CLOSED', 'REJECTED'
+  )),
+  assigned_user_id UUID REFERENCES app_users(id),
+  assigned_transporter_id UUID REFERENCES transporters(id),
+  last_activity_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  closed_at TIMESTAMPTZ,
+  UNIQUE (brand_id, return_code)
+);
+
+CREATE TABLE return_line_items (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  invoice_number TEXT, -- Nullable for excess items added during Inspection
+  invoice_date DATE,
+  product_sku TEXT NOT NULL,
+  unit_price_snapshot NUMERIC(12,2) NOT NULL DEFAULT 0, -- Frozen at creation
+  is_excess_item BOOLEAN NOT NULL DEFAULT false,
+  init_total_qty INT NOT NULL DEFAULT 0 CHECK (init_total_qty >= 0),
+  init_ok_qty INT NOT NULL DEFAULT 0 CHECK (init_ok_qty >= 0),
+  init_scrap_qty INT NOT NULL DEFAULT 0 CHECK (init_scrap_qty >= 0),
+  init_damaged_qty INT NOT NULL DEFAULT 0 CHECK (init_damaged_qty >= 0),
+  insp_total_qty INT,
+  insp_ok_qty INT,
+  insp_scrap_qty INT,
+  insp_damaged_qty INT,
+  CONSTRAINT chk_init_qty CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty),
+  CONSTRAINT chk_insp_qty CHECK (
+    insp_total_qty IS NULL OR (insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty)
+  )
+);
+
+CREATE TABLE ticket_stage_history (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  actor_id UUID REFERENCES app_users(id),
+  entered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  exited_at TIMESTAMPTZ,
+  elapsed_minutes INT
+);
+
+CREATE TABLE ticket_activity_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  actor_id UUID REFERENCES app_users(id),
+  action_type TEXT NOT NULL, -- CREATED, COMMENT, APPROVE, REJECT, REASSIGN, STAGE_CHANGE, OVERRIDE, FORCE_CLOSE
+  comment TEXT,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
+
+### 3.4 Mandatory Indexes & Isolated Views
+* **Indexes:** Create composite indexes on `(brand_id, current_stage)`, `(brand_id, last_activity_at)`, `(ticket_id, created_at)` for `ticket_activity_logs`, and `(brand_id, region, return_type, return_reason)` for `doa_rules`.
+* **Transporter Isolation View (`v_transporter_tickets`):** Expose only `id`, `return_code`, `dealer_name`, `dealer_address`, `warehouse_address`, `current_stage`, pickup/docket fields, and product SKU + quantities. **Never** include `initial_value`, `return_reason`, or internal comments.
+* **RevLog Insights Read-Only Views:** Create `v_insights_ticket_summary` and `v_insights_stage_tat` so the separate Insights module queries clean, indexed views without locking operational tables.
+
+---
+
+## 4. Security, RLS & Isolation Architecture
+
+1. **JWT Forwarding (No `service_role` in User Routes):** NestJS must create a request-scoped Supabase client using the caller's `Authorization: Bearer <JWT>` so PostgreSQL **Row Level Security (RLS)** is enforced at the database layer. Reserve `SUPABASE_SERVICE_ROLE_KEY` strictly for `pg_cron` escalation endpoints and migration scripts.
+2. **Strict Brand Isolation:** Every RLS policy checks `brand_id IN (SELECT brand_id FROM user_brand_memberships WHERE user_id = current_app_user_id() AND status = 'APPROVED')`.
+3. **Super Admin Boundary:** Frozen emails stored in `SUPER_ADMIN_EMAILS`. Super Admin routes only read/update `brands` onboarding status.
+4. **Storage Enforcement:** Signed URLs generated by NestJS only after validating `fileSize <= 5 MB` and `stageAttachmentCount < 5`. Path: `{brand_id}/{ticket_id}/{stage}/{uuid}-{filename}`.
+
+---
+
+## 5. CI/CD (GitHub Actions) & Vercel Deployment
+
+### 5.1 Vercel Monorepo Setup (Two Vercel Projects, One GitHub Repo)
+| Vercel Project | Root Directory | Build Command | Output / Entry |
+| :--- | :--- | :--- | :--- |
+| **`revlog-web`** (Angular PWA) | `apps/web` | `npm run build -- --configuration=production` | `dist/web/browser` (with `vercel.json` SPA rewrite to `index.html`) |
+| **`revlog-api`** (NestJS API) | `apps/api` | `npm run build` | `api/index.ts` Serverless Express adapter (`vercel.json` routes `/(.*)` -> `api/index.ts`) |
+
+* **Subdomain Routing (Optional):** Map `admin.revlog.<domain>` and `tracker.revlog.<domain>` to `revlog-web`, or use path-based `/admin` and `/tracker` on one domain. Set PWA `manifest.webmanifest` `"start_url": "/tracker"` so iPads always launch directly into Tracker.
+
+### 5.2 GitHub Actions CI/CD Pipeline (`.github/workflows/ci-cd.yml`)
+* **On Pull Request (`main`, `develop`):**
+  1. `npm ci` (cached)
+  2. Lint (`npm run lint` across `apps/web`, `apps/api`, `packages/shared-types`)
+  3. Typecheck (`tsc --noEmit`)
+  4. Unit Tests (`npm run test:ci` — Jest for NestJS + Karma/Jest for Angular)
+  5. Production Build check (`apps/web` & `apps/api`)
+  6. Vercel automatically creates Preview Deployments for PR review.
+* **On Merge to `main` (Production):**
+  1. Run full CI checks.
+  2. Push versioned database migrations via Supabase CLI (`supabase db push`).
+  3. Deploy `revlog-api` and `revlog-web` to Vercel Production (via Vercel GitHub integration or `vercel deploy --prod`).

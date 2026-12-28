@@ -1,0 +1,48 @@
+# RevLog 2.0 — Project Context & Orchestration (`GEMINI.md`)
+
+You are building **RevLog 2.0**, an enterprise Reverse Logistics Suite (Desktop Admin Console + iPad-first Tracker PWA) using **Angular (latest stable, standalone + PWA + Vitest)**, **NestJS (TypeScript + Jest)**, and **Supabase Cloud (PostgreSQL + JSONB + RLS + Auth + Storage + Realtime + `pg_cron`)**, with **Resend** for email and **Vercel + GitHub Actions** for CI/CD.
+
+## Source-of-Truth Documents
+Always consult these files before designing or modifying code:
+* **Client BRD (Read-Only):** `@docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md`
+* **Technical Architecture & DB Design:** `@docs/architecture/technical_architecture_and_db.md`
+* **Code & Engineering Standards:** `@docs/standards/engineering_and_code_standards.md`
+* **Loopholes & Fix Register:** `@docs/architecture/loopholes_and_fixes_register.md`
+* **10-Step Playbook & Locked DDL Addendum:** `@docs/playbook/RevLog_2.0_Locked_DDL_Addendum.sql`
+
+> **Note:** Legacy MongoDB migration is deferred out of this 10-step build. Retain nullable `legacy_mongo_id` columns and `app_users.auth_user_id` for future compatibility, but do not build migration scripts yet.
+
+## Core Architecture & Business Invariants
+1. **Single Monorepo:** `apps/web` (Angular Standalone PWA -> Vercel `revlog-web`, path-routed `/admin` & `/tracker`), `apps/api` (NestJS Serverless API -> Vercel `revlog-api`), `packages/shared-types`, and `supabase/migrations`.
+2. **Strict Multi-Tenancy & RLS:** Never use `SUPABASE_SERVICE_ROLE_KEY` in user-facing NestJS routes. Always forward the caller's Supabase JWT so PostgreSQL RLS enforces `brand_id` isolation. Reserve `service_role` strictly for `pg_cron` internal escalation endpoints.
+3. **Strict Google Sign-In Only:** All user types authenticate exclusively via Google OAuth (no username/password or email OTP fallback).
+4. **Super Admin Governance (Read-Only Brand Inspection):** Super Admin emails are maintained in a dynamic DB-backed `super_admin_allowlist` (seeded from `SUPER_ADMIN_EMAILS`). Super Admins can Approve, Reject, or place Brands `ON_HOLD` at any time, and switch into any Brand in strict **Read-Only** mode (all operational writes blocked with `403 Forbidden`).
+5. **User & Transporter Isolation:**
+   * Brand Admins and Business Users belong to **one brand only** (no Brand Switcher).
+   * External Transporters can be onboarded by **multiple brands**, serve **multiple regions** (`regions TEXT[]`), and view a unified pickup queue across their brands exclusively via `v_transporter_tickets` (`/api/v1/tracker/transporter/*`) with zero internal fields exposed.
+   * If a Dealer's region has zero mapped Transporters, block assignment and prompt the admin to add that region to a Transporter in Admin Console first.
+6. **No Product Pricing in Schema:** Omit `unit_price` from `products` and `unit_price_snapshot` from `return_line_items`. Initiators enter Return Value manually.
+7. **Workflow, DOA & Configurable TAT:**
+   * Approver Rejection (Stage 2) and Closure Rejection (Stage 6) are terminal (`REJECTED`); any mutation on `CLOSED` or `REJECTED` tickets must return `409 Conflict`.
+   * Return Sub-reason is optional (`NULL` matches reasons without sub-reasons in live DOA rules).
+   * Brand Admins configure per-stage TAT thresholds and escalation repeat intervals in `stage_tat_settings`. For `IN_TRANSIT`, escalate **only** after `transport_records.estimated_delivery_date` passes.
+8. **UI & Theme Guardrails:** No hardcoded hex colors—use CSS variables from `apps/web/src/styles/theme.css` supporting Light and Dark modes. Minimum `44px` touch targets on `/tracker/*` for iPad usability.
+9. **Migration-Safe Users:** All foreign keys reference `public.app_users(id)`, never `auth.users(id)` directly.
+
+## 10-Step Vertical Delivery Plan
+Build strictly one step at a time, closing the mapped loopholes in `@docs/architecture/loopholes_and_fixes_register.md` and passing all lint, typecheck, and test gates before moving on:
+* **Step 1:** Monorepo scaffold, `theme.css` (Light/Dark), PWA shell, Google Sign-In, `app_users` + `super_admin_allowlist` + RLS, guards. *(Fixes: LP-01, LP-03, LP-04, LP-12, LP-13)*
+* **Step 2:** Brand self-onboarding, Super Admin Approve/Reject/Hold + Allowlist + Read-Only Brand Switcher, Business User onboarding & multi-role approval.
+* **Step 3:** Hierarchical Metadata CRUD, Products CRUD + Excel bulk upsert (no pricing), Dealers CRUD (auto-code + address), Multi-Region Transporters CRUD. *(Fixes: LP-08 schema)*
+* **Step 4:** Live DOA Matrix CRUD (slab-overlap prevention, optional sub-reason) + `DoaService` sequential evaluator & unit tests + Stage TAT & Escalation Settings. *(Fixes: LP-05, LP-06)*
+* **Step 5:** iPad-first Return Creation Wizard, manual Return Value, Excel bulk item validation, `browser-image-compression`, signed Storage uploads (<=5MB, max 5/stage), Direct-to-Warehouse bypass. *(Fixes: LP-07, LP-08, LP-09)*
+* **Step 6:** Minimal Operational Dashboard (KPI counts, search, Date/Value/Stage/In-charge/TAT filters), Ticket Detail & Activity Log timeline.
+* **Step 7:** Sequential Live DOA Approval (Approve/Reject/Re-assign), zero-region Transporter guard, isolated multi-brand Transporter pickup & docket portal (`v_transporter_tickets`). *(Fixes: LP-02, LP-10)*
+* **Step 8:** Box-level Warehouse Receipt, item-level Inspection + Excess Products, Two-Step Closure (CNAF/FOC/Warranty/Reject) with non-blocking variance, Admin Overrides (Stage Jump / Force Close).
+* **Step 9:** Resend 3-stage branded Dealer emails, Supabase Realtime notification bell, `pg_cron` stage-threshold & ETA-gated `IN_TRANSIT` TAT escalation endpoint, RevLog Insights SQL views. *(Fixes: LP-11, LP-14, LP-15)*
+* **Step 10:** GitHub Actions CI/CD, Vercel dual-project configs (`revlog-web` & `revlog-api`) for Dev & Prod, Supabase migration push, final security & loophole audit.
+
+## Model Routing & Quality Gates
+* **Gemini 4 Carbon:** Architecture, SQL migrations, RLS, NestJS services (DOA, Returns, TAT, Transporter), CI/CD, security audits.
+* **Gemini 4 Neon:** Angular standalone UI components, Tailwind styling, Reactive Forms, Vitest unit tests.
+* **Mandatory Verification:** Run `npm run lint`, `npm run typecheck`, and `npm run test` (Vitest for `apps/web`, Jest for `apps/api`) before marking any step complete.
