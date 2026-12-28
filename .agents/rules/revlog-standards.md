@@ -1,31 +1,41 @@
 ---
 trigger: always_on
-description: Mandatory engineering, security, UI, and testing standards for RevLog 2.0 (Angular + NestJS + Supabase + Vercel).
+description: Mandatory engineering, security, UI, governance, and testing standards for RevLog 2.0 (10-Step Roadmap — Angular 22 + Vitest + NestJS + Jest + Supabase + Vercel).
 ---
 
 # RevLog 2.0 — Always-On Engineering Guardrails
 
-1. **Angular (`apps/web`):**
+1. **Roadmap & Migration Compatibility:**
+   - Follow the **10-Step Vertical Delivery Roadmap** in `GEMINI.md` (replaces the earlier 6-slice draft).
+   - Legacy MongoDB migration is deferred out of the 10-step build; do not reference or create MongoDB migration scripts. Keep nullable `legacy_mongo_id` columns and `app_users.auth_user_id` for future compatibility, and reference `public.app_users(id)` (never `auth.users(id)`) for all foreign keys (LP-13).
+
+2. **Authentication & Governance Invariants:**
+   - **Strict Google Sign-In Only:** All user types (`SUPER_ADMIN`, `BRAND_ADMIN`, `BUSINESS_USER`, `TRANSPORTER`) authenticate exclusively via Google OAuth—never add password or email OTP fallbacks (LP-04).
+   - **Super Admin Governance & Read-Only Brand Mode:** Super Admins are managed in DB-backed `super_admin_allowlist` (seeded from `SUPER_ADMIN_EMAILS`). They can transition Brands between `APPROVED`, `REJECTED`, and `ON_HOLD` anytime, and inspect any Brand in strict **Read-Only** mode (`ReadOnlySuperAdminGuard` + RLS must block all `POST`/`PUT`/`PATCH`/`DELETE` brand operational writes with `403 Forbidden`).
+   - **Brand & Transporter Binding:** `BRAND_ADMIN` and `BUSINESS_USER` belong to **1 brand only**. `TRANSPORTER` users can belong to **multiple brands** and serve **multiple regions** (`regions TEXT[]`), accessing tickets solely via `v_transporter_tickets` (LP-02, LP-03).
+
+3. **Angular 22 PWA (`apps/web` — Tested with Vitest):**
    - Standalone components only (`NgModule` is forbidden).
    - Use Angular Signals (`signal`, `computed`) and `@if` / `@for` / `@switch`.
    - Use `ChangeDetectionStrategy.OnPush` on all presentational and list components.
-   - Never hardcode hex colors; use `var(--color-*)` tokens from `apps/web/src/styles/theme.css`.
-   - Minimum interactive touch target height is `44px` (`var(--touch-target-min)`) for iPad usability.
+   - Never hardcode hex colors; use `var(--color-*)` tokens from `apps/web/src/styles/theme.css` (`data-theme="dark"` toggle).
+   - Minimum interactive touch target height is `44px` (`var(--touch-target-min)`) for iPad usability; `manifest.webmanifest` must set `start_url: "/tracker"` and `display: "standalone"` with an iOS Safari "Add to Home Screen" dismissible banner (LP-12).
    - Compress images with `browser-image-compression` before uploading to Supabase Storage.
 
-2. **NestJS (`apps/api`):**
-   - Every endpoint must use a strongly typed DTO validated by the global `ValidationPipe`.
-   - Forward the user's Supabase JWT to enforce RLS; never use `service_role` in user-facing routes.
+4. **NestJS API (`apps/api` — Tested with Jest):**
+   - Every endpoint must use a strongly typed DTO validated by the global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), with Zod startup env validation.
+   - Forward the caller's Supabase JWT (`Authorization: Bearer <JWT>`) to enforce PostgreSQL RLS; never use `SUPABASE_SERVICE_ROLE_KEY` in user-facing routes (LP-01).
    - Keep NestJS Vercel-serverless compatible (no local disk writes, no in-memory cron jobs).
    - Return `409 Conflict` on any attempt to mutate a `CLOSED` or `REJECTED` return ticket.
    - Wrap all responses in `{ success: true, data, meta? }`.
 
-3. **Database (`supabase/migrations`):**
+5. **Database (`supabase/migrations`):**
    - All schema changes must be written as timestamped SQL migration files.
+   - **No Product Pricing in Schema:** Never add `unit_price` to `products` or `unit_price_snapshot` to `return_line_items`; return value (`initial_value`) is entered manually by users (LP-08).
    - Never run destructive `DROP TABLE` or `TRUNCATE` without explicit user approval.
    - Enforce `ok_qty + scrap_qty + damaged_qty = total_qty` at both DTO and PostgreSQL `CHECK` constraint levels.
 
-4. **Quality Gates:**
+6. **Quality Gates:**
    - Zero `any` types (`@typescript-eslint/no-explicit-any: error`).
-   - Every new service method in `DoaService`, `ReturnsService`, `TatService`, and `TransporterController` must ship with Jest unit tests.
-   - Run `npm run lint` and `npm run test` before marking any task complete.
+   - Frontend unit tests use **Vitest** (`apps/web`); Backend unit tests use **Jest** (`apps/api`), including unit tests for guards and every service method in `DoaService`, `ReturnsService`, `TatService`, and `TransporterController`.
+   - Run `npm run lint`, `npm run typecheck`, and `npm run test` before marking any step complete.

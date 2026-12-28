@@ -1,0 +1,471 @@
+import {
+  ExecutionContext,
+  ForbiddenException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Reflector } from '@nestjs/core';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
+import type { ResolvedAuthContext } from '../interfaces/authenticated-request.interface';
+import { ReadOnlySuperAdminGuard } from './read-only-super-admin.guard';
+import { RolesGuard } from './roles.guard';
+import { SupabaseAuthGuard } from './supabase-auth.guard';
+import { TenantGuard } from './tenant.guard';
+import { SupabaseUserClientFactory } from '../../database/supabase-user-client.factory';
+
+const BRAND_A = '11111111-1111-4111-8111-111111111111';
+const BRAND_B = '22222222-2222-4222-8222-222222222222';
+
+interface MockHttpRequest {
+  method: string;
+  headers: Record<string, string | undefined>;
+  query?: Record<string, string | undefined>;
+  authContext?: ResolvedAuthContext;
+  tenantContext?: { brandId: string; isReadOnly: boolean };
+}
+
+function createMockExecutionContext(req: MockHttpRequest): ExecutionContext {
+  const handler = (): void => undefined;
+  class DummyController {}
+
+  return {
+    getHandler: () => handler,
+    getClass: () => DummyController,
+    switchToHttp: () => ({
+      getRequest: () => req,
+      getResponse: () => ({}),
+      getNext: () => undefined,
+    }),
+  } as unknown as ExecutionContext;
+}
+
+function buildBaseAuthContext(
+  overrides: Partial<ResolvedAuthContext> = {},
+): ResolvedAuthContext {
+  return {
+    authUserId: 'auth-uuid-1',
+    email: 'user@brand.com',
+    accessToken: 'jwt-token',
+    isSuperAdmin: false,
+    appUser: {
+      id: 'app-user-1',
+      authUserId: 'auth-uuid-1',
+      legacyMongoId: null,
+      email: 'user@brand.com',
+      fullName: 'Brand User',
+      phone: null,
+      userType: 'BUSINESS_USER',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+    memberships: [
+      {
+        id: 'mem-1',
+        brandId: BRAND_A,
+        brandName: 'Bansa Tools',
+        brandStatus: 'APPROVED',
+        membershipStatus: 'APPROVED',
+        roles: ['INITIATOR'],
+      },
+    ],
+    activeBrandId: BRAND_A,
+    activeRoles: ['INITIATOR'],
+    isReadOnlyBrandView: false,
+    ...overrides,
+  };
+}
+
+describe('SupabaseAuthGuard', () => {
+  const mockGetConfig = jest.fn((key: string) => {
+    if (key === 'SUPER_ADMIN_EMAILS') {
+      return 'root@revlog.io';
+    }
+    return '';
+  });
+
+  const configService = {
+    get: mockGetConfig,
+  } as unknown as ConfigService<Record<string, unknown>, true>;
+
+  function buildSupabaseMock(options: {
+    user: Partial<User> | null;
+    authError?: Error | null;
+    allowlistEmails?: string[];
+    appUserByAuthId?: Record<string, unknown> | null;
+    appUserByEmail?: Record<string, unknown> | null;
+    memberships?: Record<string, unknown>[];
+    roles?: Record<string, unknown>[];
+  }): SupabaseClient {
+    return {
+      auth: {
+        getUser: jest.fn().mockResolvedValue({
+          data: { user: options.user },
+          error: options.authError ?? null,
+        }),
+      },
+      from: jest.fn((table: string) => {
+        if (table === 'super_admin_allowlist') {
+          return {
+            select: () => ({
+              ilike: () => ({
+                limit: jest.fn().mockResolvedValue({
+                  data: (options.allowlistEmails ?? []).map((email) => ({ email })),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'app_users') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: options.appUserByAuthId ?? null,
+                }),
+              }),
+              ilike: () => ({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: options.appUserByEmail ?? null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'user_brand_memberships') {
+          return {
+            select: () => ({
+              eq: () => ({
+                returns: jest.fn().mockResolvedValue({
+                  data: options.memberships ?? [],
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'user_roles') {
+          return {
+            select: () => ({
+              eq: () => ({
+                returns: jest.fn().mockResolvedValue({
+                  data: options.roles ?? [],
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected table query: ${table}`);
+      }),
+    } as unknown as SupabaseClient;
+  }
+
+  it('should throw UnauthorizedException when Authorization header is missing', async () => {
+    const createForToken = jest.fn();
+    const factory = { createForToken } as unknown as SupabaseUserClientFactory;
+    const guard = new SupabaseAuthGuard(factory, configService);
+    const req: MockHttpRequest = { method: 'GET', headers: {} };
+
+    await expect(guard.canActivate(createMockExecutionContext(req))).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(createForToken).not.toHaveBeenCalled();
+  });
+
+  it('should reject non-Google OAuth providers with ForbiddenException (LP-04)', async () => {
+    const supabaseMock = buildSupabaseMock({
+      user: {
+        id: 'auth-email-1',
+        email: 'vendor@example.com',
+        app_metadata: { provider: 'email', providers: ['email'] },
+        identities: [],
+      },
+    });
+    const factory = {
+      createForToken: jest.fn().mockReturnValue(supabaseMock),
+    } as unknown as SupabaseUserClientFactory;
+
+    const guard = new SupabaseAuthGuard(factory, configService);
+    const req: MockHttpRequest = {
+      method: 'GET',
+      headers: { authorization: 'Bearer valid-jwt' },
+    };
+
+    await expect(guard.canActivate(createMockExecutionContext(req))).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('should forward caller JWT (LP-01) and resolve pre-seeded email user before auth_user_id link (LP-13)', async () => {
+    const supabaseMock = buildSupabaseMock({
+      user: {
+        id: 'google-uid-99',
+        email: 'migrated@brand.com',
+        app_metadata: { provider: 'google', providers: ['google'] },
+      },
+      appUserByAuthId: null,
+      appUserByEmail: {
+        id: 'app-user-legacy-1',
+        auth_user_id: null,
+        legacy_mongo_id: '507f1f77bcf86cd799439011',
+        email: 'migrated@brand.com',
+        full_name: 'Migrated Initiator',
+        phone: '+919999999999',
+        user_type: 'BUSINESS_USER',
+        created_at: '2026-01-01T00:00:00.000Z',
+      },
+      memberships: [
+        {
+          id: 'mem-legacy',
+          brand_id: BRAND_A,
+          status: 'APPROVED',
+          brands: { id: BRAND_A, name: 'Bansa Tools', status: 'APPROVED' },
+        },
+      ],
+      roles: [{ brand_id: BRAND_A, role_key: 'INITIATOR' }],
+    });
+
+    const createForToken = jest.fn().mockReturnValue(supabaseMock);
+    const factory = { createForToken } as unknown as SupabaseUserClientFactory;
+    const guard = new SupabaseAuthGuard(factory, configService);
+
+    const req: MockHttpRequest = {
+      method: 'GET',
+      headers: { authorization: 'Bearer caller-supabase-jwt' },
+    };
+
+    const allowed = await guard.canActivate(createMockExecutionContext(req));
+
+    expect(allowed).toBe(true);
+    expect(createForToken).toHaveBeenCalledWith('caller-supabase-jwt');
+    expect(req.authContext?.appUser?.legacyMongoId).toBe('507f1f77bcf86cd799439011');
+    expect(req.authContext?.activeBrandId).toBe(BRAND_A);
+    expect(req.authContext?.activeRoles).toEqual(['INITIATOR']);
+  });
+
+  it('should mark Super Admin brand inspection as Read-Only when X-Brand-Id is passed', async () => {
+    const supabaseMock = buildSupabaseMock({
+      user: {
+        id: 'sa-uid-1',
+        email: 'root@revlog.io',
+        app_metadata: { provider: 'google', providers: ['google'] },
+      },
+      allowlistEmails: ['root@revlog.io'],
+    });
+    const factory = {
+      createForToken: jest.fn().mockReturnValue(supabaseMock),
+    } as unknown as SupabaseUserClientFactory;
+    const guard = new SupabaseAuthGuard(factory, configService);
+
+    const req: MockHttpRequest = {
+      method: 'GET',
+      headers: {
+        authorization: 'Bearer sa-jwt',
+        'x-brand-id': BRAND_A,
+      },
+    };
+
+    await guard.canActivate(createMockExecutionContext(req));
+
+    expect(req.authContext?.isSuperAdmin).toBe(true);
+    expect(req.authContext?.activeBrandId).toBe(BRAND_A);
+    expect(req.authContext?.isReadOnlyBrandView).toBe(true);
+  });
+});
+
+describe('ReadOnlySuperAdminGuard', () => {
+  it('should block POST/PUT/PATCH/DELETE by Super Admin on brand operational routes with 403', () => {
+    const reflector = {
+      getAllAndOverride: jest.fn().mockReturnValue(false),
+    } as unknown as Reflector;
+    const guard = new ReadOnlySuperAdminGuard(reflector);
+
+    for (const method of ['POST', 'PUT', 'PATCH', 'DELETE']) {
+      const req: MockHttpRequest = {
+        method,
+        headers: {},
+        authContext: buildBaseAuthContext({ isSuperAdmin: true }),
+      };
+
+      expect(() => guard.canActivate(createMockExecutionContext(req))).toThrow(
+        ForbiddenException,
+      );
+    }
+  });
+
+  it('should allow GET requests by Super Admin and allow @AllowSuperAdminWrite governance routes', () => {
+    const reflectorGet = {
+      getAllAndOverride: jest.fn().mockReturnValue(false),
+    } as unknown as Reflector;
+    const guardGet = new ReadOnlySuperAdminGuard(reflectorGet);
+
+    const getReq: MockHttpRequest = {
+      method: 'GET',
+      headers: {},
+      authContext: buildBaseAuthContext({ isSuperAdmin: true }),
+    };
+    expect(guardGet.canActivate(createMockExecutionContext(getReq))).toBe(true);
+
+    const reflectorGov = {
+      getAllAndOverride: jest.fn().mockReturnValue(true),
+    } as unknown as Reflector;
+    const guardGov = new ReadOnlySuperAdminGuard(reflectorGov);
+
+    const govPostReq: MockHttpRequest = {
+      method: 'POST',
+      headers: {},
+      authContext: buildBaseAuthContext({ isSuperAdmin: true }),
+    };
+    expect(guardGov.canActivate(createMockExecutionContext(govPostReq))).toBe(true);
+  });
+});
+
+describe('TenantGuard', () => {
+  const guard = new TenantGuard();
+
+  it('should resolve single brand for internal user and block cross-brand X-Brand-Id spoofing', () => {
+    const validReq: MockHttpRequest = {
+      method: 'GET',
+      headers: {},
+      authContext: buildBaseAuthContext(),
+    };
+
+    expect(guard.canActivate(createMockExecutionContext(validReq))).toBe(true);
+    expect(validReq.tenantContext).toEqual({ brandId: BRAND_A, isReadOnly: false });
+
+    const spoofReq: MockHttpRequest = {
+      method: 'GET',
+      headers: { 'x-brand-id': BRAND_B },
+      authContext: buildBaseAuthContext(),
+    };
+
+    expect(() => guard.canActivate(createMockExecutionContext(spoofReq))).toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('should block operational access when brand status is ON_HOLD', () => {
+    const onHoldReq: MockHttpRequest = {
+      method: 'GET',
+      headers: {},
+      authContext: buildBaseAuthContext({
+        memberships: [
+          {
+            id: 'mem-1',
+            brandId: BRAND_A,
+            brandName: 'Held Brand',
+            brandStatus: 'ON_HOLD',
+            membershipStatus: 'APPROVED',
+            roles: ['INITIATOR'],
+          },
+        ],
+      }),
+    };
+
+    expect(() => guard.canActivate(createMockExecutionContext(onHoldReq))).toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('should allow multi-brand TRANSPORTER across approved brands (LP-03)', () => {
+    const transporterReq: MockHttpRequest = {
+      method: 'GET',
+      headers: { 'x-brand-id': BRAND_B },
+      authContext: buildBaseAuthContext({
+        appUser: {
+          id: 'transporter-1',
+          authUserId: 'auth-t-1',
+          legacyMongoId: null,
+          email: 'ops@bluedart.example',
+          fullName: 'Blue Dart Ops',
+          phone: null,
+          userType: 'TRANSPORTER',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+        memberships: [
+          {
+            id: 'mem-a',
+            brandId: BRAND_A,
+            brandName: 'Brand A',
+            brandStatus: 'APPROVED',
+            membershipStatus: 'APPROVED',
+            roles: [],
+          },
+          {
+            id: 'mem-b',
+            brandId: BRAND_B,
+            brandName: 'Brand B',
+            brandStatus: 'APPROVED',
+            membershipStatus: 'APPROVED',
+            roles: [],
+          },
+        ],
+      }),
+    };
+
+    expect(guard.canActivate(createMockExecutionContext(transporterReq))).toBe(true);
+    expect(transporterReq.tenantContext).toEqual({
+      brandId: BRAND_B,
+      isReadOnly: false,
+    });
+  });
+});
+
+describe('RolesGuard', () => {
+  it('should block TRANSPORTER from internal routes that do not allow TRANSPORTER', () => {
+    const reflector = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BRAND_ADMIN', 'BUSINESS_USER'])
+        .mockReturnValueOnce(['INITIATOR']),
+    } as unknown as Reflector;
+
+    const guard = new RolesGuard(reflector);
+    const req: MockHttpRequest = {
+      method: 'GET',
+      headers: {},
+      authContext: buildBaseAuthContext({
+        appUser: {
+          id: 't-1',
+          authUserId: 'auth-t-1',
+          legacyMongoId: null,
+          email: 'driver@carrier.com',
+          fullName: 'Carrier',
+          phone: null,
+          userType: 'TRANSPORTER',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      }),
+    };
+
+    expect(() => guard.canActivate(createMockExecutionContext(req))).toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('should allow BUSINESS_USER holding required role and reject missing role', () => {
+    const reflectorAllowed = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BUSINESS_USER'])
+        .mockReturnValueOnce(['INITIATOR']),
+    } as unknown as Reflector;
+    const guardAllowed = new RolesGuard(reflectorAllowed);
+
+    const okReq: MockHttpRequest = {
+      method: 'POST',
+      headers: {},
+      authContext: buildBaseAuthContext({ activeRoles: ['INITIATOR'] }),
+    };
+    expect(guardAllowed.canActivate(createMockExecutionContext(okReq))).toBe(true);
+
+    const reflectorDenied = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BUSINESS_USER'])
+        .mockReturnValueOnce(['APPROVER']),
+    } as unknown as Reflector;
+    const guardDenied = new RolesGuard(reflectorDenied);
+
+    expect(() => guardDenied.canActivate(createMockExecutionContext(okReq))).toThrow(
+      ForbiddenException,
+    );
+  });
+});

@@ -1,7 +1,7 @@
 # RevLog 2.0 — Industrial Technical Architecture & Database Design
 
 **Status:** Finalized for Implementation  
-**Stack:** Angular (Latest Stable, Standalone + PWA) • NestJS (TypeScript) • Supabase (PostgreSQL, JSONB, Auth, Storage, Realtime, `pg_cron`)  
+**Stack:** Angular 22 (Standalone + PWA + Vitest) • NestJS (TypeScript + Jest) • Supabase (PostgreSQL, JSONB, Auth, Storage, Realtime, `pg_cron`)  
 **CI/CD & Hosting:** GitHub Actions • Vercel (Frontend & API) • Supabase Cloud  
 **IDE & Workflow:** Google Antigravity IDE (AI Pro)  
 **Source of Truth:** `@docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md` (Read-Only)
@@ -15,7 +15,7 @@ RevLog 2.0 uses a **single-repository modular monolith** with two lazy-loaded fr
 ```text
 [ iPad / Mobile PWA: /tracker/* ]      [ Desktop Web: /admin/* ]
                \                                /
-      [ Vercel Project 1: Angular Standalone + PWA (apps/web) ]
+      [ Vercel Project 1: Angular 22 Standalone + PWA (apps/web) ]
                                |
                                | HTTPS (Authorization: Bearer <Supabase JWT>)
                                v
@@ -271,7 +271,7 @@ CREATE TABLE ticket_activity_logs (
   1. `npm ci` (cached)
   2. Lint (`npm run lint` across `apps/web`, `apps/api`, `packages/shared-types`)
   3. Typecheck (`tsc --noEmit`)
-  4. Unit Tests (`npm run test:ci` — Jest for NestJS + Karma/Jest for Angular)
+  4. Unit Tests (`npm run test:ci` — Jest for NestJS + Vitest for Angular 22)
   5. Production Build check (`apps/web` & `apps/api`)
   6. Vercel automatically creates Preview Deployments for PR review.
 * **On Merge to `main` (Production):**

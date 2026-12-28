@@ -1,7 +1,7 @@
 # **RevLog 2.0 — 10-Step Enterprise Vibe Coding Playbook (Antigravity IDE / AI Pro)**
 
 **Prepared By:** Enterprise Senior Project Manager  
-**Target Stack:** Angular (Latest Stable, Standalone \+ PWA \+ Vitest) • NestJS (TypeScript \+ Jest) • Supabase Cloud (PostgreSQL, JSONB, RLS, Auth, Storage, Realtime, pg\_cron) • Resend • Vercel • GitHub Actions  
+**Target Stack:** Angular 22 (Standalone \+ PWA \+ Vitest) • NestJS (TypeScript \+ Jest) • Supabase Cloud (PostgreSQL, JSONB, RLS, Auth, Storage, Realtime, pg\_cron) • Resend • Vercel • GitHub Actions  
 **Development IDE:** Google Antigravity IDE (AI Pro — Gemini 4 Carbon & Gemini 4 Neon)  
 **Document Purpose:** End-to-end, step-by-step execution playbook where each of the 10 steps delivers a runnable, testable increment with exact inputs, skills, prompts, verification tests, and change-control gates.
 
@@ -103,7 +103,7 @@ Execute these steps strictly in order. For every step, attach the listed documen
 `6. Frontend uses Vitest; Backend uses Jest.`
 
 `Then scaffold and build:`  
-``1. **Monorepo Structure:** Root `package.json` workspaces for `apps/web` (Angular latest stable, standalone only, Tailwind CSS, PWA `@angular/pwa`, Vitest), `apps/api` (NestJS, TypeScript, Jest, Zod env validation), `packages/shared-types`, and `supabase/migrations`. Configure root `.eslintrc.json` (no `any` error) and `.prettierrc`.``  
+``1. **Monorepo Structure:** Root `package.json` workspaces for `apps/web` (Angular 22, standalone only, Tailwind CSS, PWA `@angular/pwa`, Vitest), `apps/api` (NestJS, TypeScript, Jest, Zod env validation), `packages/shared-types`, and `supabase/migrations`. Configure root `.eslintrc.json` (no `any` error) and `.prettierrc`.``  
 ``2. **Database Migration (`supabase/migrations/20260101000000_step1_core_auth_rls.sql`):**``  
    ``- Create `brands` (status CHECK: `'PENDING'`, `'APPROVED'`, `'REJECTED'`, `'ON_HOLD'`; include `warehouse_address TEXT`), `super_admin_allowlist` (email UNIQUE, added_by, created_at), `app_users` (migration-safe `auth_user_id UUID UNIQUE`, `legacy_mongo_id TEXT UNIQUE`, `email`, `full_name`, `phone`, `user_type`), `user_brand_memberships`, and `user_roles`.``  
    ``- Enforce 1:1 brand uniqueness for `BRAND_ADMIN` and `BUSINESS_USER` via a partial unique index or trigger, while allowing multi-brand memberships for `TRANSPORTER`.``  

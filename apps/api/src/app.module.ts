@@ -1,0 +1,41 @@
+import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { GlobalHttpExceptionFilter } from './common/filters/global-http-exception.filter';
+import { ReadOnlySuperAdminGuard } from './common/guards/read-only-super-admin.guard';
+import { RolesGuard } from './common/guards/roles.guard';
+import { SupabaseAuthGuard } from './common/guards/supabase-auth.guard';
+import { TenantGuard } from './common/guards/tenant.guard';
+import { TransformResponseInterceptor } from './common/interceptors/transform-response.interceptor';
+import { validateEnv } from './config/env.schema';
+import { DatabaseModule } from './database/database.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { HealthController } from './modules/health/health.controller';
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env', 'apps/api/.env'],
+      validate: validateEnv,
+    }),
+    DatabaseModule,
+    AuthModule,
+  ],
+  controllers: [HealthController],
+  providers: [
+    SupabaseAuthGuard,
+    ReadOnlySuperAdminGuard,
+    TenantGuard,
+    RolesGuard,
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: TransformResponseInterceptor,
+    },
+    {
+      provide: APP_FILTER,
+      useClass: GlobalHttpExceptionFilter,
+    },
+  ],
+})
+export class AppModule {}

@@ -1,35 +1,36 @@
 # RevLog 2.0 — Project Context & Orchestration (`GEMINI.md`)
 
-You are building **RevLog 2.0**, an enterprise Reverse Logistics Suite (Desktop Admin Console + iPad-first Tracker PWA) using **Angular (latest stable, standalone + PWA + Vitest)**, **NestJS (TypeScript + Jest)**, and **Supabase Cloud (PostgreSQL + JSONB + RLS + Auth + Storage + Realtime + `pg_cron`)**, with **Resend** for email and **Vercel + GitHub Actions** for CI/CD.
+You are building **RevLog 2.0**, an enterprise Reverse Logistics Suite (Desktop Admin Console + iPad-first Tracker PWA) using **Angular 22 (standalone + PWA + Vitest)**, **NestJS (TypeScript + Jest)**, and **Supabase Cloud (PostgreSQL + JSONB + RLS + Auth + Storage + Realtime + `pg_cron`)**, with **Resend** for email and **Vercel + GitHub Actions** for CI/CD.
 
 ## Source-of-Truth Documents
 Always consult these files before designing or modifying code:
-* **Client BRD (Read-Only):** `@docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md`
+* **Client BRD (Read-Only):** `@docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md.md`
 * **Technical Architecture & DB Design:** `@docs/architecture/technical_architecture_and_db.md`
 * **Code & Engineering Standards:** `@docs/standards/engineering_and_code_standards.md`
 * **Loopholes & Fix Register:** `@docs/architecture/loopholes_and_fixes_register.md`
-* **10-Step Playbook & Locked DDL Addendum:** `@docs/playbook/RevLog_2.0_Locked_DDL_Addendum.sql`
+* **10-Step Execution Playbook:** `@docs/playbook/RevLog_2.0_10_Step_Playbook.md`
+* **Locked DDL Addendum:** `@docs/playbook/RevLog_2.0_Locked_DDL_Addendum.sql`
 
-> **Note:** Legacy MongoDB migration is deferred out of this 10-step build. Retain nullable `legacy_mongo_id` columns and `app_users.auth_user_id` for future compatibility, but do not build migration scripts yet.
+> **Note:** Legacy MongoDB migration is deferred out of this 10-step build. Do not reference or build MongoDB migration scripts now; retain nullable `legacy_mongo_id` columns and `app_users.auth_user_id` strictly for future compatibility.
 
-## Core Architecture & Business Invariants
-1. **Single Monorepo:** `apps/web` (Angular Standalone PWA -> Vercel `revlog-web`, path-routed `/admin` & `/tracker`), `apps/api` (NestJS Serverless API -> Vercel `revlog-api`), `packages/shared-types`, and `supabase/migrations`.
-2. **Strict Multi-Tenancy & RLS:** Never use `SUPABASE_SERVICE_ROLE_KEY` in user-facing NestJS routes. Always forward the caller's Supabase JWT so PostgreSQL RLS enforces `brand_id` isolation. Reserve `service_role` strictly for `pg_cron` internal escalation endpoints.
-3. **Strict Google Sign-In Only:** All user types authenticate exclusively via Google OAuth (no username/password or email OTP fallback).
-4. **Super Admin Governance (Read-Only Brand Inspection):** Super Admin emails are maintained in a dynamic DB-backed `super_admin_allowlist` (seeded from `SUPER_ADMIN_EMAILS`). Super Admins can Approve, Reject, or place Brands `ON_HOLD` at any time, and switch into any Brand in strict **Read-Only** mode (all operational writes blocked with `403 Forbidden`).
-5. **User & Transporter Isolation:**
-   * Brand Admins and Business Users belong to **one brand only** (no Brand Switcher).
-   * External Transporters can be onboarded by **multiple brands**, serve **multiple regions** (`regions TEXT[]`), and view a unified pickup queue across their brands exclusively via `v_transporter_tickets` (`/api/v1/tracker/transporter/*`) with zero internal fields exposed.
-   * If a Dealer's region has zero mapped Transporters, block assignment and prompt the admin to add that region to a Transporter in Admin Console first.
-6. **No Product Pricing in Schema:** Omit `unit_price` from `products` and `unit_price_snapshot` from `return_line_items`. Initiators enter Return Value manually.
+## Core Architecture & Locked Business Decisions
+1. **Single Monorepo:** `apps/web` (Angular 22 Standalone PWA + Tailwind CSS + Vitest -> Vercel `revlog-web`, path-routed `/admin` & `/tracker`), `apps/api` (NestJS Serverless API + Jest + Zod -> Vercel `revlog-api`), `packages/shared-types`, and `supabase/migrations`.
+2. **Strict Multi-Tenancy & RLS:** Never use `SUPABASE_SERVICE_ROLE_KEY` in user-facing NestJS routes (LP-01). Always forward the caller's Supabase JWT (`Authorization: Bearer <JWT>`) so PostgreSQL RLS enforces `brand_id` isolation. Reserve `service_role` strictly for `pg_cron` internal escalation endpoints.
+3. **Strict Google Sign-In Only:** All user types (`SUPER_ADMIN`, `BRAND_ADMIN`, `BUSINESS_USER`, `TRANSPORTER`) authenticate exclusively via Google OAuth—no username/password or email OTP fallback (LP-04).
+4. **Super Admin Governance & Read-Only Brand Inspection:** Super Admin emails are maintained in a dynamic DB-backed `super_admin_allowlist` (seeded from `SUPER_ADMIN_EMAILS`). Super Admins can Approve, Reject, or place Brands `ON_HOLD` at any time, manage the Super Admin allowlist, and switch into any Brand in strict **Read-Only** mode (all operational writes `POST`/`PUT`/`PATCH`/`DELETE` blocked with `403 Forbidden`).
+5. **User & Transporter Brand/Region Binding:**
+   * `BRAND_ADMIN` and `BUSINESS_USER` belong to **1 brand only** (enforced at DB level; no Brand Switcher).
+   * External `TRANSPORTER` users can belong to **multiple brands**, serve **multiple regions** (`regions TEXT[]`), and view a unified pickup queue across their brands exclusively via `v_transporter_tickets` (`/api/v1/tracker/transporter/*`) with zero internal fields exposed (LP-02, LP-03).
+   * If a Dealer's region has zero mapped Transporters, block assignment and prompt the admin to add that region to a Transporter in Admin Console first (LP-10).
+6. **No Product Pricing in Schema:** Omit `unit_price` from `products` and `unit_price_snapshot` from `return_line_items`. Initiators enter Return Value (`initial_value`) manually (LP-08).
 7. **Workflow, DOA & Configurable TAT:**
    * Approver Rejection (Stage 2) and Closure Rejection (Stage 6) are terminal (`REJECTED`); any mutation on `CLOSED` or `REJECTED` tickets must return `409 Conflict`.
    * Return Sub-reason is optional (`NULL` matches reasons without sub-reasons in live DOA rules).
-   * Brand Admins configure per-stage TAT thresholds and escalation repeat intervals in `stage_tat_settings`. For `IN_TRANSIT`, escalate **only** after `transport_records.estimated_delivery_date` passes.
-8. **UI & Theme Guardrails:** No hardcoded hex colors—use CSS variables from `apps/web/src/styles/theme.css` supporting Light and Dark modes. Minimum `44px` touch targets on `/tracker/*` for iPad usability.
-9. **Migration-Safe Users:** All foreign keys reference `public.app_users(id)`, never `auth.users(id)` directly.
+   * Brand Admins configure per-stage TAT thresholds and escalation repeat intervals in `stage_tat_settings`. For `IN_TRANSIT`, escalate **only** after `transport_records.estimated_delivery_date` passes (LP-11).
+8. **UI, Theme & iPad PWA Guardrails:** No hardcoded hex colors—use CSS variables from `apps/web/src/styles/theme.css` supporting Light and Dark modes (`data-theme="dark"`). Minimum `44px` (`var(--touch-target-min)`) touch targets on `/tracker/*` for iPad usability, `manifest.webmanifest` `start_url: "/tracker"`, and iOS Safari "Add to Home Screen" banner (LP-12).
+9. **Migration-Safe Users:** All foreign keys reference `public.app_users(id)`, never `auth.users(id)` directly, with Postgres trigger auto-linking `app_users.auth_user_id` by email on first Google Sign-In (LP-13).
 
-## 10-Step Vertical Delivery Plan
+## 10-Step Vertical Delivery Roadmap
 Build strictly one step at a time, closing the mapped loopholes in `@docs/architecture/loopholes_and_fixes_register.md` and passing all lint, typecheck, and test gates before moving on:
 * **Step 1:** Monorepo scaffold, `theme.css` (Light/Dark), PWA shell, Google Sign-In, `app_users` + `super_admin_allowlist` + RLS, guards. *(Fixes: LP-01, LP-03, LP-04, LP-12, LP-13)*
 * **Step 2:** Brand self-onboarding, Super Admin Approve/Reject/Hold + Allowlist + Read-Only Brand Switcher, Business User onboarding & multi-role approval.
@@ -42,7 +43,7 @@ Build strictly one step at a time, closing the mapped loopholes in `@docs/archit
 * **Step 9:** Resend 3-stage branded Dealer emails, Supabase Realtime notification bell, `pg_cron` stage-threshold & ETA-gated `IN_TRANSIT` TAT escalation endpoint, RevLog Insights SQL views. *(Fixes: LP-11, LP-14, LP-15)*
 * **Step 10:** GitHub Actions CI/CD, Vercel dual-project configs (`revlog-web` & `revlog-api`) for Dev & Prod, Supabase migration push, final security & loophole audit.
 
-## Model Routing & Quality Gates
+## Model Routing & Mandatory Quality Gates
 * **Gemini 4 Carbon:** Architecture, SQL migrations, RLS, NestJS services (DOA, Returns, TAT, Transporter), CI/CD, security audits.
-* **Gemini 4 Neon:** Angular standalone UI components, Tailwind styling, Reactive Forms, Vitest unit tests.
-* **Mandatory Verification:** Run `npm run lint`, `npm run typecheck`, and `npm run test` (Vitest for `apps/web`, Jest for `apps/api`) before marking any step complete.
+* **Gemini 4 Neon:** Angular 22 standalone UI components, Tailwind styling, Reactive Forms, Vitest unit tests.
+* **Mandatory Verification:** Frontend uses **Vitest** (`apps/web`); Backend uses **Jest** (`apps/api`). Run `npm run lint`, `npm run typecheck`, and `npm run test` before marking any step complete.

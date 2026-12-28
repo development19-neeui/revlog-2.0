@@ -1,6 +1,6 @@
 # RevLog 2.0 — Industrial Code Standards & Engineering Guide
 
-**Stack:** Angular (Latest Stable, Standalone + PWA) • NestJS • Supabase • Vercel • GitHub Actions  
+**Stack:** Angular 22 (Standalone + PWA + Vitest) • NestJS • Supabase • Vercel • GitHub Actions  
 **IDE:** Google Antigravity IDE (AI Pro)
 
 ---
@@ -35,7 +35,7 @@ revlog-2.0/
 ├── supabase/
 │   └── migrations/                                # Versioned SQL migrations (source of truth)
 ├── apps/
-│   ├── web/                                       # Angular Standalone + PWA (Vercel Project 1)
+│   ├── web/                                       # Angular 22 Standalone + PWA (Vercel Project 1)
 │   │   ├── vercel.json                            # SPA fallback rewrite -> /index.html
 │   │   ├── public/manifest.webmanifest            # start_url: "/tracker", display: "standalone"
 │   │   └── src/
@@ -120,7 +120,7 @@ Never hardcode hex colors in components. Map these CSS custom properties in `app
 
 ## 3. Code Writing Standards
 
-### 3.1 Angular Frontend (`apps/web`)
+### 3.1 Angular 22 Frontend (`apps/web`)
 * **Standalone Only:** Zero `NgModule` files. Use lazy `loadComponent` / `loadChildren` for `/admin` and `/tracker`.
 * **Signals & Modern Control Flow:** Use `signal()`, `computed()`, and `@if` / `@for` / `@switch`.
 * **Performance:** Default to `ChangeDetectionStrategy.OnPush`.
@@ -154,7 +154,7 @@ Never hardcode hex colors in components. Map these CSS custom properties in `app
   * `ReturnsService`: `ok + scrap + damaged == total`, excess items (`invoice_id = null`), direct-to-warehouse bypass, Admin Override logging, `409 Conflict` immutability.
   * `TatService`: 12-hour inactivity detection, duplicate escalation prevention.
   * `TransporterController`: Strict projection test verifying internal fields are stripped.
-* **Frontend (Jest/Karma):**
+* **Frontend (Vitest):**
   * Return Wizard step validation, bulk Excel row validation (`xlsx`), and `ThemeService` Light/Dark toggle.
 * **Test Naming:** `describe('<ClassName>', () => { it('should <behavior> when <condition>', () => { ... }); });`
 

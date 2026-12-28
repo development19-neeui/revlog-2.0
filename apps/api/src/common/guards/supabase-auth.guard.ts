@@ -1,0 +1,231 @@
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { User } from '@supabase/supabase-js';
+import type {
+  AppUserProfile,
+  BrandStatus,
+  MembershipStatus,
+  RoleKey,
+  UserBrandMembershipSummary,
+  UserType,
+} from '@revlog/shared-types';
+import { parseCsvList, type ValidatedEnv } from '../../config/env.schema';
+import {
+  extractBearerToken,
+  SupabaseUserClientFactory,
+} from '../../database/supabase-user-client.factory';
+import type { AuthenticatedRequest } from '../interfaces/authenticated-request.interface';
+
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+interface AppUserRow {
+  id: string;
+  auth_user_id: string | null;
+  legacy_mongo_id: string | null;
+  email: string;
+  full_name: string;
+  phone: string | null;
+  user_type: UserType;
+  created_at: string;
+}
+
+interface BrandJoinRow {
+  id: string;
+  name: string;
+  status: BrandStatus;
+}
+
+interface MembershipRow {
+  id: string;
+  brand_id: string;
+  status: MembershipStatus;
+  brands: BrandJoinRow | BrandJoinRow[] | null;
+}
+
+interface UserRoleRow {
+  brand_id: string;
+  role_key: RoleKey;
+}
+
+export function isGoogleAuthenticatedUser(user: User): boolean {
+  const appMeta = user.app_metadata ?? {};
+  const primaryProvider =
+    typeof appMeta['provider'] === 'string' ? appMeta['provider'].toLowerCase() : '';
+  const providers = Array.isArray(appMeta['providers'])
+    ? appMeta['providers'].map((entry) => String(entry).toLowerCase())
+    : [];
+  const hasGoogleIdentity =
+    Array.isArray(user.identities) &&
+    user.identities.some((identity) => identity.provider?.toLowerCase() === 'google');
+
+  return (
+    primaryProvider === 'google' || providers.includes('google') || hasGoogleIdentity
+  );
+}
+
+@Injectable()
+export class SupabaseAuthGuard implements CanActivate {
+  private readonly bootstrapSuperAdmins: Set<string>;
+
+  constructor(
+    private readonly supabaseClientFactory: SupabaseUserClientFactory,
+    private readonly configService: ConfigService<ValidatedEnv, true>,
+  ) {
+    const rawEmails = this.configService.get('SUPER_ADMIN_EMAILS', { infer: true });
+    this.bootstrapSuperAdmins = new Set(
+      parseCsvList(rawEmails).map((email) => email.toLowerCase()),
+    );
+  }
+
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
+    const token = extractBearerToken(request.headers.authorization);
+
+    if (!token) {
+      throw new UnauthorizedException('Missing or malformed Authorization Bearer token');
+    }
+
+    // LP-01: Create request-scoped client with caller's JWT (zero service_role usage)
+    const supabase = this.supabaseClientFactory.createForToken(token);
+    const { data: authData, error: authError } = await supabase.auth.getUser(token);
+
+    if (authError || !authData?.user || !authData.user.email) {
+      throw new UnauthorizedException('Invalid or expired Supabase session token');
+    }
+
+    // LP-04: Strict Google Sign-In only across all user types
+    if (!isGoogleAuthenticatedUser(authData.user)) {
+      throw new ForbiddenException(
+        'Strict Google Sign-In policy: only Google OAuth accounts are permitted',
+      );
+    }
+
+    const normalizedEmail = authData.user.email.trim().toLowerCase();
+
+    const { data: allowlistRows } = await supabase
+      .from('super_admin_allowlist')
+      .select('email')
+      .ilike('email', normalizedEmail)
+      .limit(1);
+
+    const isSuperAdmin =
+      this.bootstrapSuperAdmins.has(normalizedEmail) ||
+      Boolean(allowlistRows && allowlistRows.length > 0);
+
+    let appUserRow: AppUserRow | null = null;
+    const { data: linkedUser } = await supabase
+      .from('app_users')
+      .select(
+        'id, auth_user_id, legacy_mongo_id, email, full_name, phone, user_type, created_at',
+      )
+      .eq('auth_user_id', authData.user.id)
+      .maybeSingle<AppUserRow>();
+
+    if (linkedUser) {
+      appUserRow = linkedUser;
+    } else {
+      const { data: emailMatchedUser } = await supabase
+        .from('app_users')
+        .select(
+          'id, auth_user_id, legacy_mongo_id, email, full_name, phone, user_type, created_at',
+        )
+        .ilike('email', normalizedEmail)
+        .maybeSingle<AppUserRow>();
+      appUserRow = emailMatchedUser ?? null;
+    }
+
+    const appUser: AppUserProfile | null = appUserRow
+      ? {
+          id: appUserRow.id,
+          authUserId: appUserRow.auth_user_id,
+          legacyMongoId: appUserRow.legacy_mongo_id,
+          email: appUserRow.email,
+          fullName: appUserRow.full_name,
+          phone: appUserRow.phone,
+          userType: appUserRow.user_type,
+          createdAt: appUserRow.created_at,
+        }
+      : null;
+
+    let memberships: UserBrandMembershipSummary[] = [];
+    if (appUser) {
+      const [{ data: membershipRows }, { data: roleRows }] = await Promise.all([
+        supabase
+          .from('user_brand_memberships')
+          .select('id, brand_id, status, brands(id, name, status)')
+          .eq('user_id', appUser.id)
+          .returns<MembershipRow[]>(),
+        supabase
+          .from('user_roles')
+          .select('brand_id, role_key')
+          .eq('user_id', appUser.id)
+          .returns<UserRoleRow[]>(),
+      ]);
+
+      const rolesByBrand = new Map<string, RoleKey[]>();
+      for (const role of roleRows ?? []) {
+        const list = rolesByBrand.get(role.brand_id) ?? [];
+        list.push(role.role_key);
+        rolesByBrand.set(role.brand_id, list);
+      }
+
+      memberships = (membershipRows ?? []).map((row) => {
+        const brandObj = Array.isArray(row.brands) ? row.brands[0] : row.brands;
+        return {
+          id: row.id,
+          brandId: row.brand_id,
+          brandName: brandObj?.name ?? 'Unknown Brand',
+          brandStatus: brandObj?.status ?? 'PENDING',
+          membershipStatus: row.status,
+          roles: rolesByBrand.get(row.brand_id) ?? [],
+        };
+      });
+    }
+
+    const rawBrandHeader = request.headers['x-brand-id'];
+    const requestedBrandId =
+      typeof rawBrandHeader === 'string' && UUID_REGEX.test(rawBrandHeader.trim())
+        ? rawBrandHeader.trim()
+        : null;
+
+    let activeBrandId: string | null = null;
+    let activeRoles: RoleKey[] = [];
+    let isReadOnlyBrandView = false;
+
+    if (isSuperAdmin) {
+      activeBrandId = requestedBrandId;
+      isReadOnlyBrandView = Boolean(activeBrandId);
+    } else {
+      const activeMemberships = memberships.filter(
+        (m) => m.membershipStatus === 'APPROVED' && m.brandStatus === 'APPROVED',
+      );
+      const selected = requestedBrandId
+        ? activeMemberships.find((m) => m.brandId === requestedBrandId)
+        : activeMemberships[0];
+
+      activeBrandId = selected?.brandId ?? null;
+      activeRoles = selected?.roles ?? [];
+    }
+
+    request.authContext = {
+      authUserId: authData.user.id,
+      email: normalizedEmail,
+      accessToken: token,
+      isSuperAdmin,
+      appUser,
+      memberships,
+      activeBrandId,
+      activeRoles,
+      isReadOnlyBrandView,
+    };
+
+    return true;
+  }
+}

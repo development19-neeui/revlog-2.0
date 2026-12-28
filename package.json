@@ -1,0 +1,33 @@
+{
+  "name": "revlog-2.0",
+  "version": "0.1.0",
+  "private": true,
+  "description": "RevLog 2.0 — Enterprise Reverse Logistics Suite Monorepo",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0 || >=26.0.0"
+  },
+  "workspaces": [
+    "packages/shared-types",
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "build": "npm run build --workspace=@revlog/shared-types && npm run build --workspace=@revlog/api && npm run build --workspace=@revlog/web",
+    "lint": "npm run lint --workspaces --if-present",
+    "typecheck": "npm run build --workspace=@revlog/shared-types && npm run typecheck --workspaces --if-present",
+    "test": "npm run build --workspace=@revlog/shared-types && npm run test --workspaces --if-present",
+    "test:ci": "npm run build --workspace=@revlog/shared-types && npm run test:ci --workspaces --if-present",
+    "predev:api": "node scripts/check-node.mjs",
+    "dev:api": "npm run build --workspace=@revlog/shared-types && npm run start:dev --workspace=@revlog/api",
+    "predev:web": "node scripts/check-node.mjs",
+    "dev:web": "npm run build --workspace=@revlog/shared-types && npm run start --workspace=@revlog/web",
+    "format": "prettier --write \"**/*.{ts,html,css,json,md}\""
+  },
+  "devDependencies": {
+    "@typescript-eslint/eslint-plugin": "^8.77.0",
+    "@typescript-eslint/parser": "^8.77.0",
+    "eslint": "^8.57.1",
+    "prettier": "^3.4.2",
+    "typescript": "~6.0.2"
+  }
+}
