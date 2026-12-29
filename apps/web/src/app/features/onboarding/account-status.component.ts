@@ -13,143 +13,203 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
       @if (authService.blockingAccountState() === 'BRAND_ON_HOLD') {
         <div
           role="alert"
-          class="border-b border-status-danger bg-status-danger-bg px-4 py-3 text-center text-sm font-semibold text-status-danger"
+          class="border-b border-status-danger bg-status-danger-bg px-4 py-3 text-center text-body-md font-semibold text-status-danger-fg"
         >
-          Account On Hold — Operational access for
-          {{ authService.primaryMembership()?.brandName }} has been suspended by Super
-          Admin.
+          <span class="inline-flex items-center gap-2">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+              pause_circle
+            </span>
+            <span>
+              Account On Hold — Operational access for
+              {{ authService.primaryMembership()?.brandName }} has been suspended by Super
+              Admin.
+            </span>
+          </span>
         </div>
       }
 
-      <header class="border-b border-border bg-surface px-4 py-3 sm:px-6">
+      <header class="border-b border-border bg-surface/95 px-4 py-3 backdrop-blur sm:px-6">
         <div class="mx-auto flex max-w-3xl items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <div
-              class="flex h-10 w-10 items-center justify-center rounded-md bg-brand font-bold text-brand-contrast"
+              class="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-contrast"
             >
-              RL
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">
+                package_2
+              </span>
             </div>
             <div>
-              <p class="text-base font-bold text-primary">RevLog 2.0</p>
-              <p class="text-xs text-muted">{{ authService.me()?.email }}</p>
+              <p class="font-display text-title-md font-bold text-primary">RevLog 2.0</p>
+              <p class="font-mono text-mono-sm text-muted">{{ authService.me()?.email }}</p>
             </div>
           </div>
 
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2">
             <app-theme-toggle />
             <button
               type="button"
               (click)="onSignOut()"
-              class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              class="rl-btn-secondary px-4 text-label-sm font-semibold"
             >
-              Sign Out
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                logout
+              </span>
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
       <main class="flex flex-1 items-center justify-center px-4 py-12">
-        <section
-          class="w-full max-w-xl rounded-lg border border-border bg-surface p-6 sm:p-8"
-        >
+        <section class="rl-card w-full max-w-xl sm:p-8">
           @switch (authService.blockingAccountState()) {
             @case ('BRAND_PENDING') {
-              <span
-                class="inline-flex rounded-md bg-status-warn-bg px-3 py-1 text-xs font-semibold text-status-warn"
-              >
-                PENDING SUPER ADMIN REVIEW
-              </span>
-              <h1 class="mt-4 text-2xl font-bold text-primary">
+              <div class="flex items-center gap-3">
+                <span
+                  class="flex h-11 w-11 items-center justify-center rounded-full bg-status-warn-bg text-status-warn"
+                >
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">
+                    hourglass_top
+                  </span>
+                </span>
+                <span class="rl-badge-warn">
+                  <span class="h-1.5 w-1.5 rounded-full bg-status-warn"></span>
+                  <span>Pending Super Admin Review</span>
+                </span>
+              </div>
+              <h1 class="mt-4 font-display text-headline-lg text-primary">
                 Awaiting Super Admin Approval
               </h1>
-              <p class="mt-2 text-sm text-secondary">
+              <p class="mt-2 text-body-md text-secondary">
                 Your Brand registration for
-                <strong>{{ authService.primaryMembership()?.brandName }}</strong> has been
-                submitted. You will gain full Brand Admin access to the Admin Console and
-                Tracker as soon as a Super Admin approves your workspace.
+                <strong class="text-primary">{{
+                  authService.primaryMembership()?.brandName
+                }}</strong>
+                has been submitted. Full Brand Admin access to the Admin Console and
+                Tracker unlocks as soon as a Super Admin approves your workspace.
               </p>
             }
 
             @case ('BRAND_ON_HOLD') {
-              <span
-                class="inline-flex rounded-md bg-status-danger-bg px-3 py-1 text-xs font-semibold text-status-danger"
-              >
-                ACCOUNT ON HOLD
-              </span>
-              <h1 class="mt-4 text-2xl font-bold text-primary">
+              <div class="flex items-center gap-3">
+                <span
+                  class="flex h-11 w-11 items-center justify-center rounded-full bg-status-danger-bg text-status-danger"
+                >
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">
+                    pause_circle
+                  </span>
+                </span>
+                <span class="rl-badge-danger">
+                  <span class="h-1.5 w-1.5 rounded-full bg-status-danger"></span>
+                  <span>Account On Hold</span>
+                </span>
+              </div>
+              <h1 class="mt-4 font-display text-headline-lg text-primary">
                 Brand Workspace Placed On Hold
               </h1>
-              <p class="mt-2 text-sm text-secondary">
+              <p class="mt-2 text-body-md text-secondary">
                 Access to
-                <strong>{{ authService.primaryMembership()?.brandName }}</strong> is
-                currently paused. All Admin Console and Tracker routes are locked until
-                Super Admin restores approval.
+                <strong class="text-primary">{{
+                  authService.primaryMembership()?.brandName
+                }}</strong>
+                is currently paused. All Admin Console and Tracker routes remain locked
+                until Super Admin restores approval.
               </p>
               @if (authService.primaryMembership()?.brandStatusRemarks; as remarks) {
-                <div
-                  class="mt-4 rounded-md border border-border bg-elevated p-3.5 text-sm text-primary"
-                >
-                  <span class="font-semibold text-muted">Super Admin Remarks:</span>
-                  <p class="mt-1">{{ remarks }}</p>
+                <div class="rl-subpanel mt-5">
+                  <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
+                    Super Admin Remarks
+                  </span>
+                  <p class="mt-1.5 text-body-md text-primary">{{ remarks }}</p>
                 </div>
               }
             }
 
             @case ('BRAND_REJECTED') {
-              <span
-                class="inline-flex rounded-md bg-status-danger-bg px-3 py-1 text-xs font-semibold text-status-danger"
-              >
-                BRAND REJECTED
-              </span>
-              <h1 class="mt-4 text-2xl font-bold text-primary">
+              <div class="flex items-center gap-3">
+                <span
+                  class="flex h-11 w-11 items-center justify-center rounded-full bg-status-danger-bg text-status-danger"
+                >
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">
+                    cancel
+                  </span>
+                </span>
+                <span class="rl-badge-danger">
+                  <span class="h-1.5 w-1.5 rounded-full bg-status-danger"></span>
+                  <span>Brand Rejected</span>
+                </span>
+              </div>
+              <h1 class="mt-4 font-display text-headline-lg text-primary">
                 Brand Registration Declined
               </h1>
-              <p class="mt-2 text-sm text-secondary">
+              <p class="mt-2 text-body-md text-secondary">
                 The Brand onboarding request for
-                <strong>{{ authService.primaryMembership()?.brandName }}</strong> was
-                declined by Super Admin. Please contact platform governance for
+                <strong class="text-primary">{{
+                  authService.primaryMembership()?.brandName
+                }}</strong>
+                was declined by Super Admin. Please contact platform governance for
                 assistance.
               </p>
               @if (authService.primaryMembership()?.brandStatusRemarks; as remarks) {
-                <div
-                  class="mt-4 rounded-md border border-border bg-elevated p-3.5 text-sm text-primary"
-                >
-                  <span class="font-semibold text-muted">Remarks:</span>
-                  <p class="mt-1">{{ remarks }}</p>
+                <div class="rl-subpanel mt-5">
+                  <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
+                    Remarks
+                  </span>
+                  <p class="mt-1.5 text-body-md text-primary">{{ remarks }}</p>
                 </div>
               }
             }
 
             @case ('MEMBERSHIP_PENDING') {
-              <span
-                class="inline-flex rounded-md bg-status-info-bg px-3 py-1 text-xs font-semibold text-status-info"
-              >
-                PENDING BRAND ADMIN APPROVAL
-              </span>
-              <h1 class="mt-4 text-2xl font-bold text-primary">
+              <div class="flex items-center gap-3">
+                <span
+                  class="flex h-11 w-11 items-center justify-center rounded-full bg-status-info-bg text-status-info"
+                >
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">
+                    manage_accounts
+                  </span>
+                </span>
+                <span class="rl-badge-info">
+                  <span class="h-1.5 w-1.5 rounded-full bg-status-info"></span>
+                  <span>Pending Brand Admin Approval</span>
+                </span>
+              </div>
+              <h1 class="mt-4 font-display text-headline-lg text-primary">
                 Awaiting Brand Admin Approval
               </h1>
-              <p class="mt-2 text-sm text-secondary">
+              <p class="mt-2 text-body-md text-secondary">
                 Your Business User request for
-                <strong>{{ authService.primaryMembership()?.brandName }}</strong> has been
-                received. Once your Brand Admin approves your account and assigns your
-                operational roles, you can launch RevLog Tracker.
+                <strong class="text-primary">{{
+                  authService.primaryMembership()?.brandName
+                }}</strong>
+                has been received. Once your Brand Admin approves your account and assigns
+                your operational roles, you can launch RevLog Tracker.
               </p>
             }
 
             @case ('MEMBERSHIP_REJECTED') {
-              <span
-                class="inline-flex rounded-md bg-status-danger-bg px-3 py-1 text-xs font-semibold text-status-danger"
-              >
-                ACCESS DECLINED
-              </span>
-              <h1 class="mt-4 text-2xl font-bold text-primary">
+              <div class="flex items-center gap-3">
+                <span
+                  class="flex h-11 w-11 items-center justify-center rounded-full bg-status-danger-bg text-status-danger"
+                >
+                  <span class="material-symbols-outlined text-[22px]" aria-hidden="true">
+                    block
+                  </span>
+                </span>
+                <span class="rl-badge-danger">
+                  <span class="h-1.5 w-1.5 rounded-full bg-status-danger"></span>
+                  <span>Access Declined</span>
+                </span>
+              </div>
+              <h1 class="mt-4 font-display text-headline-lg text-primary">
                 Business User Request Declined
               </h1>
-              <p class="mt-2 text-sm text-secondary">
+              <p class="mt-2 text-body-md text-secondary">
                 Your membership request for
-                <strong>{{ authService.primaryMembership()?.brandName }}</strong> was not
-                approved by the Brand Admin.
+                <strong class="text-primary">{{
+                  authService.primaryMembership()?.brandName
+                }}</strong>
+                was not approved by the Brand Admin.
               </p>
             }
           }
@@ -159,9 +219,14 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
               type="button"
               [disabled]="refreshing()"
               (click)="onRefreshStatus()"
-              class="inline-flex min-h-touch items-center rounded-md bg-brand px-5 py-2.5 text-sm font-semibold text-brand-contrast transition hover:bg-brand-hover disabled:opacity-60"
+              class="rl-btn-primary"
             >
-              {{ refreshing() ? 'Checking Status...' : 'Refresh Approval Status' }}
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                refresh
+              </span>
+              <span>
+                {{ refreshing() ? 'Checking Status...' : 'Refresh Approval Status' }}
+              </span>
             </button>
           </div>
         </section>

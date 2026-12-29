@@ -7,27 +7,46 @@ import { AuthService } from '../../core/services/auth.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="rounded-lg border border-border bg-surface p-6">
-        <h1 class="text-xl font-bold text-primary">Admin Console Foundation</h1>
-        <p class="mt-1.5 text-sm text-secondary">
-          Step 1 core authentication, PostgreSQL RLS, and theme system are active. Brand
-          onboarding, Super Admin governance, master data, and Live DOA rules unlock in
-          Steps 2–4.
-        </p>
+      <div class="rl-card">
+        <div class="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <span class="rl-badge-ok">
+              <span class="h-1.5 w-1.5 rounded-full bg-status-ok"></span>
+              <span>RLS & Governance Active</span>
+            </span>
+            <h1 class="mt-3 font-display text-headline-lg text-primary">
+              Workspace Summary
+            </h1>
+            <p class="mt-1.5 max-w-2xl text-body-md text-secondary">
+              Core Google OAuth, tenant-isolated PostgreSQL RLS, onboarding governance,
+              and the Precision Operations design system are active. Master data and Live
+              DOA configuration unlock in Steps 3–4.
+            </p>
+          </div>
+        </div>
 
         @if (authService.me(); as me) {
           <dl class="mt-6 grid gap-4 sm:grid-cols-3">
-            <div class="rounded-md border border-border bg-elevated p-4">
-              <dt class="text-xs font-medium uppercase tracking-wide text-muted">
-                Signed-In Account
+            <div class="rl-subpanel">
+              <dt class="flex items-center gap-1.5 text-label-sm font-semibold uppercase tracking-wider text-muted">
+                <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">
+                  alternate_email
+                </span>
+                <span>Signed-In Account</span>
               </dt>
-              <dd class="mt-1 text-sm font-semibold text-primary">{{ me.email }}</dd>
+              <dd class="mt-2 truncate font-mono text-mono-md text-primary">
+                {{ me.email }}
+              </dd>
             </div>
-            <div class="rounded-md border border-border bg-elevated p-4">
-              <dt class="text-xs font-medium uppercase tracking-wide text-muted">
-                Account Role Type
+
+            <div class="rl-subpanel">
+              <dt class="flex items-center gap-1.5 text-label-sm font-semibold uppercase tracking-wider text-muted">
+                <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">
+                  shield_person
+                </span>
+                <span>Account Role Type</span>
               </dt>
-              <dd class="mt-1 text-sm font-semibold text-primary">
+              <dd class="mt-2 font-mono text-mono-md text-primary">
                 {{
                   me.isSuperAdmin
                     ? 'SUPER_ADMIN'
@@ -35,12 +54,22 @@ import { AuthService } from '../../core/services/auth.service';
                 }}
               </dd>
             </div>
-            <div class="rounded-md border border-border bg-elevated p-4">
-              <dt class="text-xs font-medium uppercase tracking-wide text-muted">
-                Active Brand Context
+
+            <div class="rl-subpanel">
+              <dt class="flex items-center gap-1.5 text-label-sm font-semibold uppercase tracking-wider text-muted">
+                <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">
+                  domain
+                </span>
+                <span>Active Brand Context</span>
               </dt>
-              <dd class="mt-1 text-sm font-semibold text-primary">
-                {{ me.activeBrandId ?? 'Global / Unassigned' }}
+              <dd class="mt-2 truncate font-mono text-mono-md text-primary">
+                {{
+                  authService.isReadOnlyBrandView()
+                    ? authService.inspectedBrandName() + ' (Read-Only)'
+                    : (authService.primaryMembership()?.brandName ??
+                      me.activeBrandId ??
+                      'Global / Unassigned')
+                }}
               </dd>
             </div>
           </dl>

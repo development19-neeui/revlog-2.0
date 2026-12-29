@@ -1,45 +1,109 @@
+/**
+ * RevLog 2.0 — Precision Operations Theme Tokens (Stitch Reference: projects/8258994967153389184)
+ * Strictly semantic CSS custom properties for Light & Dark modes (WCAG AA contrast verified).
+ * Zero hardcoded hex colors are permitted inside Angular components (`src/app/**`).
+ */
 :root,
 [data-theme='light'] {
-  --color-bg-app: #f8fafc;
+  /* Surfaces & Tonal Layering */
+  --color-bg-app: #f4f4f4;
   --color-bg-surface: #ffffff;
-  --color-bg-elevated: #f1f5f9;
-  --color-border: #e2e8f0;
-  --color-text-primary: #0f172a;
-  --color-text-secondary: #475569;
-  --color-text-muted: #64748b;
-  --color-brand-primary: #2563eb;
-  --color-brand-hover: #1d4ed8;
+  --color-bg-elevated: #f8f8f8;
+  --color-bg-container: #eeeeee;
+  --color-border: #e5e7eb;
+  --color-border-strong: #747878;
+
+  /* Typography Hierarchy */
+  --color-text-primary: #1a1c1c;
+  --color-text-secondary: #5b5f60;
+  --color-text-muted: #6b7071;
+
+  /* Obsidian Primary CTA & Active Navigation Pills */
+  --color-brand-primary: #1a1a1a;
+  --color-brand-hover: #2f3131;
   --color-brand-contrast: #ffffff;
-  --color-status-ok: #16a34a;
+
+  /* Vermilion Brand Mark & Hero Queue Card Accent */
+  --color-accent: #f25c2a;
+  --color-accent-contrast: #ffffff;
+  --color-accent-hero: #ae3200;
+  --color-accent-hero-contrast: #ffffff;
+
+  /* Semantic Status Tokens (WCAG AA Foreground & Surface Pairs) */
+  --color-status-ok: #15803d;
   --color-status-ok-bg: #dcfce7;
-  --color-status-warn: #d97706;
+  --color-status-ok-fg: #14532d;
+
+  --color-status-warn: #b45309;
   --color-status-warn-bg: #fef3c7;
-  --color-status-danger: #dc2626;
-  --color-status-danger-bg: #fee2e2;
-  --color-status-info: #0284c7;
+  --color-status-warn-fg: #78350f;
+
+  --color-status-danger: #ba1a1a;
+  --color-status-danger-bg: #ffdad6;
+  --color-status-danger-fg: #93000a;
+
+  --color-status-info: #0369a1;
   --color-status-info-bg: #e0f2fe;
+  --color-status-info-fg: #0c4a6e;
+
+  /* Typography Families */
+  --font-display: 'Wix Madefor Display', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-sans: 'Radio Canada Big', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Spline Sans Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Ergonomics, Shape & Elevation */
   --touch-target-min: 44px;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
+  --radius-sm: 0.375rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 0.875rem;
+  --radius-xl: 1.25rem;
+  --radius-full: 9999px;
+  --shadow-card: 0 1px 2px rgba(26, 28, 28, 0.04);
+  --shadow-modal: 0 20px 40px rgba(26, 28, 28, 0.16);
 }
 
 [data-theme='dark'] {
-  --color-bg-app: #0b1120;
-  --color-bg-surface: #111827;
-  --color-bg-elevated: #1e293b;
-  --color-border: #334155;
-  --color-text-primary: #f8fafc;
-  --color-text-secondary: #cbd5e1;
-  --color-text-muted: #94a3b8;
-  --color-brand-primary: #3b82f6;
-  --color-brand-hover: #60a5fa;
-  --color-brand-contrast: #0b1120;
+  /* Surfaces & Tonal Layering */
+  --color-bg-app: #121414;
+  --color-bg-surface: #1a1c1c;
+  --color-bg-elevated: #282a2b;
+  --color-bg-container: #1e2020;
+  --color-border: #444748;
+  --color-border-strong: #8e9192;
+
+  /* Typography Hierarchy */
+  --color-text-primary: #e2e2e2;
+  --color-text-secondary: #c4c7c7;
+  --color-text-muted: #9ca3af;
+
+  /* Crisp Light Pill CTA & Active Navigation on Dark Surfaces */
+  --color-brand-primary: #e5e2e1;
+  --color-brand-hover: #ffffff;
+  --color-brand-contrast: #1c1b1b;
+
+  /* Vermilion Brand Mark & Hero Queue Card Accent */
+  --color-accent: #ff784e;
+  --color-accent-contrast: #1c1b1b;
+  --color-accent-hero: #bb3600;
+  --color-accent-hero-contrast: #ffddd3;
+
+  /* Semantic Status Tokens */
   --color-status-ok: #4ade80;
-  --color-status-ok-bg: rgba(74, 222, 128, 0.14);
+  --color-status-ok-bg: rgba(21, 128, 61, 0.24);
+  --color-status-ok-fg: #bbf7d0;
+
   --color-status-warn: #fbbf24;
-  --color-status-warn-bg: rgba(251, 191, 36, 0.14);
-  --color-status-danger: #f87171;
-  --color-status-danger-bg: rgba(248, 113, 113, 0.14);
+  --color-status-warn-bg: rgba(180, 83, 9, 0.26);
+  --color-status-warn-fg: #fde68a;
+
+  --color-status-danger: #ffb4ab;
+  --color-status-danger-bg: #93000a;
+  --color-status-danger-fg: #ffdad6;
+
   --color-status-info: #38bdf8;
-  --color-status-info-bg: rgba(56, 189, 248, 0.14);
+  --color-status-info-bg: rgba(3, 105, 161, 0.26);
+  --color-status-info-fg: #bae6fd;
+
+  --shadow-card: 0 1px 3px rgba(0, 0, 0, 0.32);
+  --shadow-modal: 0 24px 48px rgba(0, 0, 0, 0.56);
 }

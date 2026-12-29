@@ -12,14 +12,18 @@ import { ThemeService } from '../../../core/services/theme.service';
       [attr.aria-label]="
         themeService.isDark() ? 'Switch to light theme' : 'Switch to dark theme'
       "
-      class="inline-flex min-h-touch items-center gap-2 rounded-md border border-border bg-elevated px-3.5 py-2 text-sm font-medium text-primary transition hover:border-brand"
+      class="rl-btn-secondary px-3.5 text-label-sm font-semibold"
     >
       @if (themeService.isDark()) {
-        <span aria-hidden="true">☀</span>
-        <span>Light</span>
+        <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+          light_mode
+        </span>
+        <span class="hidden sm:inline">Light</span>
       } @else {
-        <span aria-hidden="true">☾</span>
-        <span>Dark</span>
+        <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+          dark_mode
+        </span>
+        <span class="hidden sm:inline">Dark</span>
       }
     </button>
   `,

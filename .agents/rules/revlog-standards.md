@@ -18,7 +18,7 @@ description: Mandatory engineering, security, UI, governance, and testing standa
    - Standalone components only (`NgModule` is forbidden).
    - Use Angular Signals (`signal`, `computed`) and `@if` / `@for` / `@switch`.
    - Use `ChangeDetectionStrategy.OnPush` on all presentational and list components.
-   - Never hardcode hex colors; use `var(--color-*)` tokens from `apps/web/src/styles/theme.css` (`data-theme="dark"` toggle).
+   - **Stitch Visual Alignment (`docs/design/DESIGN_SYSTEM.md`):** Match the visual tokens, typography (`Wix Madefor Display`, `Radio Canada Big`, `Spline Sans Mono`), spacing, radii, and responsive patterns documented in `docs/design/DESIGN_SYSTEM.md` (derived from Stitch MCP `RevLog 2.0`) across Desktop (`/admin/*`) and Tablet/Phone (`/tracker/*`), using exclusively `var(--color-*)` tokens from `apps/web/src/styles/theme.css` (`data-theme="dark"` toggle — zero hardcoded hex colors) while keeping all functional behavior strictly governed by `GEMINI.md`.
    - Minimum interactive touch target height is `44px` (`var(--touch-target-min)`) for iPad usability; `manifest.webmanifest` must set `start_url: "/tracker"` and `display: "standalone"` with an iOS Safari "Add to Home Screen" dismissible banner (LP-12).
    - Compress images with `browser-image-compression` before uploading to Supabase Storage.
 

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ROLE_DISPLAY_LABELS, type RoleKey } from '@revlog/shared-types';
 import { AuthService } from '../../core/services/auth.service';
 
 @Component({
@@ -7,37 +8,46 @@ import { AuthService } from '../../core/services/auth.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="rounded-lg border border-border bg-surface p-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
+      <div class="rl-card">
+        <div class="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <h1 class="text-xl font-bold text-primary">RevLog Tracker Workspace</h1>
-            <p class="mt-1 text-sm text-secondary">
-              Optimized for iPad touch workflows (minimum 44px controls, Light/Dark modes,
-              and standalone Home Screen launch).
+            <span class="rl-badge-ok">
+              <span class="h-1.5 w-1.5 rounded-full bg-status-ok"></span>
+              <span>PWA Shell Ready</span>
+            </span>
+            <h1 class="mt-3 font-display text-headline-lg text-primary">
+              RevLog Tracker Workspace
+            </h1>
+            <p class="mt-1.5 max-w-2xl text-body-md text-secondary">
+              Engineered for iPad and mobile warehouse operations (minimum 44px touch
+              targets, Light/Dark modes, and standalone Home Screen launch). Return
+              Creation Wizard and Operational Queue unlock in Steps 5–8.
             </p>
           </div>
-          <span
-            class="inline-flex items-center rounded-md bg-status-ok-bg px-3 py-1.5 text-xs font-semibold text-status-ok"
-          >
-            PWA Shell Ready
-          </span>
         </div>
 
         @if (authService.me(); as me) {
           <div class="mt-6 border-t border-border pt-5">
-            <h2 class="text-xs font-semibold uppercase tracking-wide text-muted">
+            <h2 class="text-label-sm font-semibold uppercase tracking-wider text-muted">
               Assigned Operational Roles
             </h2>
-            <div class="mt-2.5 flex flex-wrap gap-2">
+            <div class="mt-3 flex flex-wrap gap-2">
               @for (role of me.roles; track role) {
-                <span
-                  class="rounded-md border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-primary"
-                >
-                  {{ role }}
+                <span class="rl-badge-neutral px-3.5 py-1.5 font-mono text-mono-sm text-primary">
+                  <span class="material-symbols-outlined text-[16px] text-accent" aria-hidden="true">
+                    verified
+                  </span>
+                  <span>{{ formatRole(role) }}</span>
                 </span>
               } @empty {
-                <span class="text-sm text-muted">
-                  No operational roles assigned yet (configured in Step 2).
+                <span class="text-body-md text-muted">
+                  @if (me.appUser?.userType === 'BRAND_ADMIN') {
+                    Brand Admin — Full brand operational & override privileges.
+                  } @else if (me.isSuperAdmin) {
+                    Super Admin — Strict Read-Only inspection mode.
+                  } @else {
+                    No operational roles assigned yet.
+                  }
                 </span>
               }
             </div>
@@ -49,4 +59,8 @@ import { AuthService } from '../../core/services/auth.service';
 })
 export class TrackerHomeComponent {
   readonly authService = inject(AuthService);
+
+  formatRole(role: RoleKey): string {
+    return ROLE_DISPLAY_LABELS[role] ?? role;
+  }
 }

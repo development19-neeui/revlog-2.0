@@ -128,73 +128,115 @@ export function createBusinessUserOnboardingForm(
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex min-h-screen flex-col bg-app text-primary">
-      <header class="border-b border-border bg-surface px-4 py-3 sm:px-6">
+      <header class="sticky top-0 z-20 border-b border-border bg-surface/95 px-4 py-3 backdrop-blur sm:px-6">
         <div class="mx-auto flex max-w-4xl items-center justify-between gap-3">
           <div class="flex items-center gap-3">
             <div
-              class="flex h-10 w-10 items-center justify-center rounded-md bg-brand font-bold text-brand-contrast"
+              class="flex h-10 w-10 items-center justify-center rounded-full bg-accent text-accent-contrast"
             >
-              RL
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">
+                package_2
+              </span>
             </div>
             <div>
-              <p class="text-base font-bold text-primary">RevLog 2.0 Onboarding</p>
-              <p class="text-xs text-muted">{{ authService.me()?.email }}</p>
+              <p class="font-display text-title-md font-bold text-primary">
+                RevLog 2.0 Onboarding
+              </p>
+              <p class="font-mono text-mono-sm text-muted">{{ authService.me()?.email }}</p>
             </div>
           </div>
 
-          <div class="flex items-center gap-2.5">
+          <div class="flex items-center gap-2">
             <app-theme-toggle />
             <button
               type="button"
               (click)="onSignOut()"
-              class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              class="rl-btn-secondary px-4 text-label-sm font-semibold"
             >
-              Sign Out
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                logout
+              </span>
+              <span>Sign Out</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main class="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:px-6">
-        <section class="rounded-lg border border-border bg-surface p-6 sm:p-8">
-          <h1 class="text-2xl font-bold text-primary">Welcome to RevLog 2.0</h1>
-          <p class="mt-1.5 text-sm text-secondary">
-            Choose how you want to set up your Google account. Internal users belong to a
-            single brand workspace.
-          </p>
+      <main class="mx-auto w-full max-w-4xl flex-1 px-4 py-8 sm:px-6 sm:py-10">
+        <section class="rl-card sm:p-8">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <span class="rl-badge-neutral">Workspace Provisioning</span>
+              <h1 class="mt-3 font-display text-headline-lg text-primary">
+                Welcome to RevLog 2.0
+              </h1>
+              <p class="mt-1.5 text-body-md text-secondary">
+                Choose your account path below. Each Brand Admin or Business User belongs
+                exclusively to a single brand workspace.
+              </p>
+            </div>
+          </div>
 
           <div class="mt-6 grid gap-4 sm:grid-cols-2">
             <button
               type="button"
               (click)="selectMode('BRAND')"
+              [attr.aria-pressed]="selectedMode() === 'BRAND'"
               [class]="
                 selectedMode() === 'BRAND'
-                  ? 'flex min-h-touch flex-col items-start rounded-lg border-2 border-brand bg-elevated p-4 text-left transition'
-                  : 'flex min-h-touch flex-col items-start rounded-lg border border-border bg-surface p-4 text-left transition hover:bg-elevated'
+                  ? 'flex min-h-touch flex-col items-start rounded-xl border-2 border-accent bg-elevated p-5 text-left transition duration-state'
+                  : 'flex min-h-touch flex-col items-start rounded-xl border border-border bg-surface p-5 text-left transition duration-state hover:border-border-strong hover:bg-elevated'
               "
             >
-              <span class="text-base font-bold text-primary">Register as a Brand</span>
-              <span class="mt-1 text-xs text-secondary">
-                Create a new Brand / Business Unit workspace as Brand Admin (requires
-                Super Admin approval).
+              <div class="flex w-full items-center justify-between">
+                <span
+                  class="flex h-10 w-10 items-center justify-center rounded-full bg-accent/15 text-accent"
+                >
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">
+                    domain_add
+                  </span>
+                </span>
+                @if (selectedMode() === 'BRAND') {
+                  <span class="rl-badge-ok">Selected</span>
+                }
+              </div>
+              <span class="mt-3.5 font-display text-headline-sm text-primary">
+                Register as a Brand
+              </span>
+              <span class="mt-1 text-body-sm text-secondary">
+                Create a new Brand / Business Unit workspace as Brand Admin (subject to
+                Super Admin governance approval).
               </span>
             </button>
 
             <button
               type="button"
               (click)="selectMode('BUSINESS_USER')"
+              [attr.aria-pressed]="selectedMode() === 'BUSINESS_USER'"
               [class]="
                 selectedMode() === 'BUSINESS_USER'
-                  ? 'flex min-h-touch flex-col items-start rounded-lg border-2 border-brand bg-elevated p-4 text-left transition'
-                  : 'flex min-h-touch flex-col items-start rounded-lg border border-border bg-surface p-4 text-left transition hover:bg-elevated'
+                  ? 'flex min-h-touch flex-col items-start rounded-xl border-2 border-accent bg-elevated p-5 text-left transition duration-state'
+                  : 'flex min-h-touch flex-col items-start rounded-xl border border-border bg-surface p-5 text-left transition duration-state hover:border-border-strong hover:bg-elevated'
               "
             >
-              <span class="text-base font-bold text-primary">
+              <div class="flex w-full items-center justify-between">
+                <span
+                  class="flex h-10 w-10 items-center justify-center rounded-full bg-accent/15 text-accent"
+                >
+                  <span class="material-symbols-outlined text-[20px]" aria-hidden="true">
+                    badge
+                  </span>
+                </span>
+                @if (selectedMode() === 'BUSINESS_USER') {
+                  <span class="rl-badge-ok">Selected</span>
+                }
+              </div>
+              <span class="mt-3.5 font-display text-headline-sm text-primary">
                 Join as a Business User
               </span>
-              <span class="mt-1 text-xs text-secondary">
-                Join an existing approved Brand for Initiator, Approver, Warehouse,
-                Inspection, or Closure operations.
+              <span class="mt-1 text-body-sm text-secondary">
+                Request membership in an approved Brand for Initiator, Approver,
+                Warehouse, Inspection, or Closure operations.
               </span>
             </button>
           </div>
@@ -202,9 +244,12 @@ export function createBusinessUserOnboardingForm(
           @if (errorMessage()) {
             <div
               role="alert"
-              class="mt-6 rounded-md border border-status-danger bg-status-danger-bg p-3.5 text-sm text-status-danger"
+              class="mt-6 flex items-start gap-2.5 rounded-lg border border-status-danger bg-status-danger-bg p-3.5 text-body-md text-status-danger-fg"
             >
-              {{ errorMessage() }}
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                error
+              </span>
+              <span>{{ errorMessage() }}</span>
             </div>
           }
 
@@ -216,48 +261,38 @@ export function createBusinessUserOnboardingForm(
             >
               <div class="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label
-                    for="brandName"
-                    class="block text-sm font-medium text-primary"
-                  >
-                    Brand Name *
-                  </label>
+                  <label for="brandName" class="rl-label">Brand Name *</label>
                   <input
                     id="brandName"
                     type="text"
                     formControlName="brandName"
                     placeholder="e.g., Bansa Power Tools"
-                    class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                    class="rl-input mt-1.5"
                   />
                   @if (
                     brandForm.controls.brandName.touched &&
                     brandForm.controls.brandName.invalid
                   ) {
-                    <p class="mt-1 text-xs text-status-danger">
+                    <p class="mt-1 text-body-sm text-status-danger">
                       Brand Name is required (minimum 2 characters).
                     </p>
                   }
                 </div>
 
                 <div>
-                  <label
-                    for="location"
-                    class="block text-sm font-medium text-primary"
-                  >
-                    Headquarters / Location *
-                  </label>
+                  <label for="location" class="rl-label">Headquarters / Location *</label>
                   <input
                     id="location"
                     type="text"
                     formControlName="location"
                     placeholder="e.g., Bengaluru, India"
-                    class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                    class="rl-input mt-1.5"
                   />
                   @if (
                     brandForm.controls.location.touched &&
                     brandForm.controls.location.invalid
                   ) {
-                    <p class="mt-1 text-xs text-status-danger">
+                    <p class="mt-1 text-body-sm text-status-danger">
                       Location is required.
                     </p>
                   }
@@ -266,10 +301,7 @@ export function createBusinessUserOnboardingForm(
 
               <div class="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label
-                    for="ownerFullName"
-                    class="block text-sm font-medium text-primary"
-                  >
+                  <label for="ownerFullName" class="rl-label">
                     Brand Admin Full Name *
                   </label>
                   <input
@@ -277,61 +309,50 @@ export function createBusinessUserOnboardingForm(
                     type="text"
                     formControlName="ownerFullName"
                     placeholder="Your full name"
-                    class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                    class="rl-input mt-1.5"
                   />
                 </div>
 
                 <div>
-                  <label
-                    for="ownerPhone"
-                    class="block text-sm font-medium text-primary"
-                  >
-                    Brand Admin Phone
-                  </label>
+                  <label for="ownerPhone" class="rl-label">Brand Admin Phone</label>
                   <input
                     id="ownerPhone"
                     type="tel"
                     formControlName="ownerPhone"
                     placeholder="+91 98765 43210"
-                    class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                    class="rl-input mt-1.5 font-mono"
                   />
                 </div>
               </div>
 
               <div>
-                <label
-                  for="warehouseAddress"
-                  class="block text-sm font-medium text-primary"
-                >
+                <label for="warehouseAddress" class="rl-label">
                   Primary Return Warehouse Address *
                 </label>
                 <textarea
                   id="warehouseAddress"
                   rows="3"
                   formControlName="warehouseAddress"
-                  placeholder="Full plant / central return warehouse shipping address shown to Transporters"
-                  class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                  placeholder="Full plant / central return warehouse destination address shown to Transporters"
+                  class="rl-input mt-1.5"
                 ></textarea>
                 @if (
                   brandForm.controls.warehouseAddress.touched &&
                   brandForm.controls.warehouseAddress.invalid
                 ) {
-                  <p class="mt-1 text-xs text-status-danger">
+                  <p class="mt-1 text-body-sm text-status-danger">
                     Warehouse address is required (minimum 5 characters).
                   </p>
                 }
               </div>
 
-              <fieldset class="rounded-md border border-border bg-elevated p-4">
-                <legend class="px-2 text-xs font-semibold uppercase tracking-wide text-muted">
-                  Company Details (Optional — Used on Dealer Notifications)
+              <fieldset class="rl-subpanel">
+                <legend class="px-2 text-label-sm font-semibold uppercase tracking-wider text-muted">
+                  Company Details (Optional — Used on Branded Dealer Emails)
                 </legend>
-                <div class="grid gap-4 sm:grid-cols-3">
+                <div class="mt-2 grid gap-4 sm:grid-cols-3">
                   <div>
-                    <label
-                      for="gstTaxId"
-                      class="block text-xs font-medium text-secondary"
-                    >
+                    <label for="gstTaxId" class="block text-label-sm text-secondary">
                       GST / Tax ID
                     </label>
                     <input
@@ -339,14 +360,11 @@ export function createBusinessUserOnboardingForm(
                       type="text"
                       formControlName="gstTaxId"
                       placeholder="29AAACB1234F1Z5"
-                      class="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-primary focus:border-brand focus:outline-none"
+                      class="rl-input mt-1 bg-surface font-mono"
                     />
                   </div>
                   <div>
-                    <label
-                      for="supportEmail"
-                      class="block text-xs font-medium text-secondary"
-                    >
+                    <label for="supportEmail" class="block text-label-sm text-secondary">
                       Support Email
                     </label>
                     <input
@@ -354,22 +372,19 @@ export function createBusinessUserOnboardingForm(
                       type="email"
                       formControlName="supportEmail"
                       placeholder="returns@brand.com"
-                      class="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-primary focus:border-brand focus:outline-none"
+                      class="rl-input mt-1 bg-surface font-mono"
                     />
                     @if (
                       brandForm.controls.supportEmail.touched &&
                       brandForm.controls.supportEmail.invalid
                     ) {
-                      <p class="mt-1 text-xs text-status-danger">
+                      <p class="mt-1 text-body-sm text-status-danger">
                         Enter a valid support email address.
                       </p>
                     }
                   </div>
                   <div>
-                    <label
-                      for="supportPhone"
-                      class="block text-xs font-medium text-secondary"
-                    >
+                    <label for="supportPhone" class="block text-label-sm text-secondary">
                       Support Phone
                     </label>
                     <input
@@ -377,37 +392,43 @@ export function createBusinessUserOnboardingForm(
                       type="tel"
                       formControlName="supportPhone"
                       placeholder="+91 80 4000 1000"
-                      class="mt-1 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-primary focus:border-brand focus:outline-none"
+                      class="rl-input mt-1 bg-surface font-mono"
                     />
                   </div>
                 </div>
               </fieldset>
 
-              <div>
-                <label for="brandLogo" class="block text-sm font-medium text-primary">
-                  Brand Logo (Optional — PNG, JPG, WebP, or SVG, auto-compressed)
-                </label>
-                <div class="mt-2 flex flex-wrap items-center gap-4">
+              <div class="rl-subpanel flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <label for="brandLogo" class="rl-label">
+                    Brand Logo (Optional — PNG, JPG, WebP, or SVG)
+                  </label>
+                  <p class="mt-0.5 text-body-sm text-muted">
+                    Auto-compressed on device before uploading to Supabase Storage.
+                  </p>
                   <input
                     id="brandLogo"
                     type="file"
                     accept="image/png,image/jpeg,image/webp,image/svg+xml"
                     (change)="onLogoSelected($event)"
-                    class="text-sm text-secondary"
+                    class="mt-2.5 text-body-sm text-secondary file:mr-3 file:rounded-full file:border-0 file:bg-brand file:px-4 file:py-2 file:text-label-sm file:font-semibold file:text-brand-contrast hover:file:bg-brand-hover"
                   />
+                </div>
+
+                <div class="flex items-center gap-3">
                   @if (uploadingLogo()) {
-                    <span class="text-xs font-medium text-status-info">
-                      Compressing & uploading logo...
-                    </span>
+                    <span class="rl-badge-info">Compressing & uploading...</span>
                   }
                   @if (uploadedLogoUrl()) {
-                    <div class="flex items-center gap-2 rounded-md border border-border bg-elevated px-3 py-1.5">
+                    <div class="flex items-center gap-2.5 rounded-full border border-border bg-surface px-3.5 py-1.5">
                       <img
                         [src]="uploadedLogoUrl()"
                         alt="Uploaded brand logo preview"
-                        class="h-8 w-8 rounded object-contain"
+                        class="h-8 w-8 rounded-full object-contain"
                       />
-                      <span class="text-xs font-medium text-status-ok">Logo uploaded</span>
+                      <span class="text-label-sm font-semibold text-status-ok">
+                        Logo Ready
+                      </span>
                     </div>
                   }
                 </div>
@@ -417,9 +438,14 @@ export function createBusinessUserOnboardingForm(
                 <button
                   type="submit"
                   [disabled]="submitting() || uploadingLogo()"
-                  class="inline-flex min-h-touch items-center justify-center rounded-md bg-brand px-6 py-2.5 text-sm font-semibold text-brand-contrast transition hover:bg-brand-hover disabled:opacity-60"
+                  class="rl-btn-primary px-6"
                 >
-                  {{ submitting() ? 'Submitting Brand...' : 'Submit Brand for Approval' }}
+                  <span>
+                    {{ submitting() ? 'Submitting Brand...' : 'Submit Brand for Approval' }}
+                  </span>
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    arrow_forward
+                  </span>
                 </button>
               </div>
             </form>
@@ -430,13 +456,11 @@ export function createBusinessUserOnboardingForm(
               class="mt-6 space-y-5 border-t border-border pt-6"
             >
               <div>
-                <label for="brandId" class="block text-sm font-medium text-primary">
-                  Select Approved Brand *
-                </label>
+                <label for="brandId" class="rl-label">Select Approved Brand *</label>
                 <select
                   id="brandId"
                   formControlName="brandId"
-                  class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                  class="rl-input mt-1.5"
                 >
                   <option value="">-- Select your Brand organization --</option>
                   @for (brand of approvedBrands(); track brand.id) {
@@ -446,16 +470,16 @@ export function createBusinessUserOnboardingForm(
                   }
                 </select>
                 @if (approvedBrands().length === 0 && !loadingBrands()) {
-                  <p class="mt-1.5 text-xs text-status-warn">
+                  <p class="mt-2 text-body-sm text-status-warn">
                     No approved brands are available yet. Ask your Brand Admin to register
-                    and get Super Admin approval first.
+                    and receive Super Admin approval first.
                   </p>
                 }
                 @if (
                   businessUserForm.controls.brandId.touched &&
                   businessUserForm.controls.brandId.invalid
                 ) {
-                  <p class="mt-1 text-xs text-status-danger">
+                  <p class="mt-1 text-body-sm text-status-danger">
                     Please select an approved Brand.
                   </p>
                 }
@@ -463,42 +487,38 @@ export function createBusinessUserOnboardingForm(
 
               <div class="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label for="fullName" class="block text-sm font-medium text-primary">
-                    Full Name *
-                  </label>
+                  <label for="fullName" class="rl-label">Full Name *</label>
                   <input
                     id="fullName"
                     type="text"
                     formControlName="fullName"
                     placeholder="Your full name"
-                    class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                    class="rl-input mt-1.5"
                   />
                   @if (
                     businessUserForm.controls.fullName.touched &&
                     businessUserForm.controls.fullName.invalid
                   ) {
-                    <p class="mt-1 text-xs text-status-danger">
+                    <p class="mt-1 text-body-sm text-status-danger">
                       Full Name is required (minimum 2 characters).
                     </p>
                   }
                 </div>
 
                 <div>
-                  <label for="phone" class="block text-sm font-medium text-primary">
-                    Mobile / Contact Phone *
-                  </label>
+                  <label for="phone" class="rl-label">Mobile / Contact Phone *</label>
                   <input
                     id="phone"
                     type="tel"
                     formControlName="phone"
                     placeholder="+91 98765 43210"
-                    class="mt-1.5 w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+                    class="rl-input mt-1.5 font-mono"
                   />
                   @if (
                     businessUserForm.controls.phone.touched &&
                     businessUserForm.controls.phone.invalid
                   ) {
-                    <p class="mt-1 text-xs text-status-danger">
+                    <p class="mt-1 text-body-sm text-status-danger">
                       Enter a valid phone number (minimum 6 digits).
                     </p>
                   }
@@ -509,13 +529,14 @@ export function createBusinessUserOnboardingForm(
                 <button
                   type="submit"
                   [disabled]="submitting() || approvedBrands().length === 0"
-                  class="inline-flex min-h-touch items-center justify-center rounded-md bg-brand px-6 py-2.5 text-sm font-semibold text-brand-contrast transition hover:bg-brand-hover disabled:opacity-60"
+                  class="rl-btn-primary px-6"
                 >
-                  {{
-                    submitting()
-                      ? 'Submitting Request...'
-                      : 'Request Brand Access'
-                  }}
+                  <span>
+                    {{ submitting() ? 'Submitting Request...' : 'Request Brand Access' }}
+                  </span>
+                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                    arrow_forward
+                  </span>
                 </button>
               </div>
             </form>

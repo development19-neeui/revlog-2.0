@@ -23,17 +23,22 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
       @if (authService.isReadOnlyBrandView()) {
         <div
           role="status"
-          class="border-b border-border bg-status-warn-bg px-4 py-2 text-xs font-semibold text-status-warn"
+          class="border-b border-border bg-status-warn-bg px-4 py-2 text-label-sm font-semibold text-status-warn-fg"
         >
           <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
-            <span>
-              Viewing {{ authService.inspectedBrandName() }} — Read-Only Mode (All
-              mutations are blocked)
+            <span class="inline-flex items-center gap-2">
+              <span class="material-symbols-outlined text-[18px] text-status-warn" aria-hidden="true">
+                visibility
+              </span>
+              <span>
+                Viewing {{ authService.inspectedBrandName() }} — Read-Only Mode (All
+                mutations are blocked)
+              </span>
             </span>
             <button
               type="button"
               (click)="exitReadOnlyMode()"
-              class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-3 py-1 text-xs font-semibold text-primary hover:bg-elevated"
+              class="rl-btn-secondary px-3.5 py-1 text-label-sm font-semibold"
             >
               Exit Read-Only View
             </button>
@@ -41,23 +46,32 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
         </div>
       }
 
-      <header class="border-b border-border bg-surface px-4 py-3 sm:px-6">
+      <header class="sticky top-0 z-30 border-b border-border bg-surface/95 px-4 py-3 backdrop-blur sm:px-6">
         <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-3.5">
             <div
-              class="flex h-11 w-11 items-center justify-center rounded-md bg-brand font-bold text-brand-contrast"
+              class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-accent-contrast"
             >
-              RT
+              <span class="material-symbols-outlined text-[22px]" aria-hidden="true">
+                package_2
+              </span>
             </div>
             <div>
-              <p class="text-base font-bold text-primary">RevLog Tracker</p>
-              <p class="text-xs text-muted">
+              <div class="flex flex-wrap items-center gap-2">
+                <p class="font-display text-title-md font-bold tracking-tight text-primary">
+                  RevLog Tracker
+                </p>
+                @if (authService.primaryMembership(); as mem) {
+                  <span class="rl-badge-neutral">{{ mem.brandName }}</span>
+                }
+              </div>
+              <p class="font-mono text-mono-sm text-muted">
                 iPad-First Operations • {{ authService.displayName() }}
               </p>
             </div>
           </div>
 
-          <nav class="flex flex-wrap items-center gap-2.5">
+          <nav aria-label="Tracker Actions" class="flex flex-wrap items-center gap-2">
             <app-brand-switcher />
 
             @if (
@@ -67,24 +81,30 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
               <a
                 routerLink="/admin"
                 role="button"
-                class="inline-flex min-h-touch items-center rounded-md border border-border bg-elevated px-3.5 py-2 text-sm font-medium text-primary transition hover:border-brand"
+                class="rl-btn-secondary px-4 text-label-sm font-semibold"
               >
-                Admin Console
+                <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                  desktop_windows
+                </span>
+                <span>Admin Console</span>
               </a>
             }
             <app-theme-toggle />
             <button
               type="button"
               (click)="onSignOut()"
-              class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              class="rl-btn-secondary px-3.5 text-label-sm font-semibold"
             >
-              Sign Out
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                logout
+              </span>
+              <span class="hidden sm:inline">Sign Out</span>
             </button>
           </nav>
         </div>
       </header>
 
-      <main class="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+      <main class="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
         <router-outlet />
       </main>
     </div>

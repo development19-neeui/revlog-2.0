@@ -51,20 +51,25 @@ export function detectIosSafariInstallPromptEligible(
       <aside
         role="region"
         aria-label="Install RevLog Tracker PWA"
-        class="border-b border-border bg-status-info-bg px-4 py-2.5 text-primary"
+        class="border-b border-border bg-status-info-bg px-4 py-2.5 text-status-info-fg"
       >
         <div class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3">
-          <div class="text-sm">
-            <strong class="font-semibold text-status-info">Install RevLog on iPad:</strong>
-            <span class="ml-1.5 text-secondary">
-              Tap Safari's <strong>Share</strong> icon and choose
-              <strong>Add to Home Screen</strong> for full-screen standalone Tracker mode.
+          <div class="flex items-center gap-2.5 text-body-md">
+            <span class="material-symbols-outlined text-[20px] text-status-info" aria-hidden="true">
+              install_mobile
             </span>
+            <div>
+              <strong class="font-semibold">Install RevLog on iPad:</strong>
+              <span class="ml-1.5">
+                Tap Safari's <strong>Share</strong> icon and choose
+                <strong>Add to Home Screen</strong> for full-screen standalone Tracker mode.
+              </span>
+            </div>
           </div>
           <button
             type="button"
             (click)="dismiss()"
-            class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-3.5 py-2 text-xs font-semibold text-primary transition hover:bg-elevated"
+            class="rl-btn-secondary px-4 py-1.5 text-label-sm font-semibold"
           >
             Dismiss
           </button>

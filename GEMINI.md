@@ -10,6 +10,7 @@ Always consult these files before designing or modifying code:
 * **Loopholes & Fix Register:** `@docs/architecture/loopholes_and_fixes_register.md`
 * **10-Step Execution Playbook:** `@docs/playbook/RevLog_2.0_10_Step_Playbook.md`
 * **Locked DDL Addendum:** `@docs/playbook/RevLog_2.0_Locked_DDL_Addendum.sql`
+* **Visual Design System (Stitch Reference):** `@docs/design/DESIGN_SYSTEM.md`
 
 > **Note:** Legacy MongoDB migration is deferred out of this 10-step build. Do not reference or build MongoDB migration scripts now; retain nullable `legacy_mongo_id` columns and `app_users.auth_user_id` strictly for future compatibility.
 
@@ -27,13 +28,14 @@ Always consult these files before designing or modifying code:
    * Approver Rejection (Stage 2) and Closure Rejection (Stage 6) are terminal (`REJECTED`); any mutation on `CLOSED` or `REJECTED` tickets must return `409 Conflict`.
    * Return Sub-reason is optional (`NULL` matches reasons without sub-reasons in live DOA rules).
    * Brand Admins configure per-stage TAT thresholds and escalation repeat intervals in `stage_tat_settings`. For `IN_TRANSIT`, escalate **only** after `transport_records.estimated_delivery_date` passes (LP-11).
-8. **UI, Theme & iPad PWA Guardrails:** No hardcoded hex colors—use CSS variables from `apps/web/src/styles/theme.css` supporting Light and Dark modes (`data-theme="dark"`). Minimum `44px` (`var(--touch-target-min)`) touch targets on `/tracker/*` for iPad usability, `manifest.webmanifest` `start_url: "/tracker"`, and iOS Safari "Add to Home Screen" banner (LP-12).
+8. **UI, Theme, Stitch Visual Reference & iPad PWA Guardrails:** All Angular UI work must visually reference `@docs/design/DESIGN_SYSTEM.md` and the connected Stitch MCP project (`RevLog 2.0`) for palette, typography, spacing, border radii, and responsive layouts while **strictly obeying RevLog 2.0's locked functional spec** whenever a Stitch mockup differs. No hardcoded hex colors—use CSS variables from `apps/web/src/styles/theme.css` supporting Light and Dark modes (`data-theme="dark"`). Minimum `44px` (`var(--touch-target-min)`) touch targets on `/tracker/*` for iPad usability, `manifest.webmanifest` `start_url: "/tracker"`, and iOS Safari "Add to Home Screen" banner (LP-12).
 9. **Migration-Safe Users:** All foreign keys reference `public.app_users(id)`, never `auth.users(id)` directly, with Postgres trigger auto-linking `app_users.auth_user_id` by email on first Google Sign-In (LP-13).
 
 ## 10-Step Vertical Delivery Roadmap
 Build strictly one step at a time, closing the mapped loopholes in `@docs/architecture/loopholes_and_fixes_register.md` and passing all lint, typecheck, and test gates before moving on:
 * **Step 1:** Monorepo scaffold, `theme.css` (Light/Dark), PWA shell, Google Sign-In, `app_users` + `super_admin_allowlist` + RLS, guards. *(Fixes: LP-01, LP-03, LP-04, LP-12, LP-13)*
 * **Step 2:** Brand self-onboarding, Super Admin Approve/Reject/Hold + Allowlist + Read-Only Brand Switcher, Business User onboarding & multi-role approval.
+* **Step 2A:** Stitch MCP Design System extraction (`@docs/design/DESIGN_SYSTEM.md`), orchestration sync, `theme.css` + shared UI primitives alignment, and Step 1–2 visual polish (zero functional changes).
 * **Step 3:** Hierarchical Metadata CRUD, Products CRUD + Excel bulk upsert (no pricing), Dealers CRUD (auto-code + address), Multi-Region Transporters CRUD. *(Fixes: LP-08 schema)*
 * **Step 4:** Live DOA Matrix CRUD (slab-overlap prevention, optional sub-reason) + `DoaService` sequential evaluator & unit tests + Stage TAT & Escalation Settings. *(Fixes: LP-05, LP-06)*
 * **Step 5:** iPad-first Return Creation Wizard, manual Return Value, Excel bulk item validation, `browser-image-compression`, signed Storage uploads (<=5MB, max 5/stage), Direct-to-Warehouse bypass. *(Fixes: LP-07, LP-08, LP-09)*

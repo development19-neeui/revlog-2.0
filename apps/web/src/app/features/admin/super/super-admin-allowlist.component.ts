@@ -23,18 +23,29 @@ import { SuperAdminApiService } from '../../../core/services/super-admin-api.ser
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div>
-        <h1 class="text-2xl font-bold text-primary">Super Admin Email Allowlist</h1>
-        <p class="mt-1 text-sm text-secondary">
-          Manage Google accounts authorized to govern brand approvals. The last remaining
-          Super Admin email cannot be removed to prevent lockout.
-        </p>
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 class="font-display text-headline-lg text-primary">
+            Super Admin Email Allowlist
+          </h1>
+          <p class="mt-1 text-body-md text-secondary">
+            Manage Google Workspace / Gmail accounts authorized to govern brand approvals.
+            The last remaining Super Admin email is protected against deletion.
+          </p>
+        </div>
+
+        <span class="rl-badge-info">
+          <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+            shield_lock
+          </span>
+          <span class="font-mono text-mono-sm">{{ entries().length }} Authorized</span>
+        </span>
       </div>
 
       <form
         [formGroup]="addForm"
         (ngSubmit)="onAddEmail()"
-        class="flex flex-wrap items-start gap-3 rounded-lg border border-border bg-surface p-5"
+        class="rl-card flex flex-wrap items-start gap-3"
       >
         <div class="min-w-64 flex-1">
           <label for="newSuperAdminEmail" class="sr-only">
@@ -45,10 +56,10 @@ import { SuperAdminApiService } from '../../../core/services/super-admin-api.ser
             type="email"
             formControlName="email"
             placeholder="colleague@company.com"
-            class="w-full rounded-md border border-border bg-app px-3.5 py-2.5 text-sm text-primary focus:border-brand focus:outline-none"
+            class="rl-input rounded-full px-4 font-mono"
           />
           @if (addForm.controls.email.touched && addForm.controls.email.invalid) {
-            <p class="mt-1 text-xs text-status-danger">
+            <p class="mt-1.5 pl-2 text-body-sm text-status-danger">
               Enter a valid Google email address.
             </p>
           }
@@ -57,60 +68,85 @@ import { SuperAdminApiService } from '../../../core/services/super-admin-api.ser
         <button
           type="submit"
           [disabled]="submitting()"
-          class="inline-flex min-h-touch items-center rounded-md bg-brand px-5 py-2.5 text-sm font-semibold text-brand-contrast transition hover:bg-brand-hover disabled:opacity-60"
+          class="rl-btn-primary"
         >
-          {{ submitting() ? 'Adding...' : 'Add Super Admin' }}
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+            person_add
+          </span>
+          <span>{{ submitting() ? 'Adding...' : 'Add Super Admin' }}</span>
         </button>
       </form>
 
       @if (errorMessage()) {
         <div
           role="alert"
-          class="rounded-md border border-status-danger bg-status-danger-bg p-3.5 text-sm text-status-danger"
+          class="flex items-start gap-2.5 rounded-lg border border-status-danger bg-status-danger-bg p-3.5 text-body-md text-status-danger-fg"
         >
-          {{ errorMessage() }}
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+            error
+          </span>
+          <span>{{ errorMessage() }}</span>
         </div>
       }
 
-      <div class="overflow-x-auto rounded-lg border border-border bg-surface">
-        <table class="min-w-full divide-y divide-border text-left text-sm">
-          <thead class="bg-elevated text-xs font-semibold uppercase tracking-wide text-muted">
+      <div class="rl-table-wrap">
+        <table class="min-w-full divide-y divide-border">
+          <thead class="bg-elevated">
             <tr>
-              <th class="px-4 py-3.5">Email Address</th>
-              <th class="px-4 py-3.5">Added At</th>
-              <th class="px-4 py-3.5 text-right">Action</th>
+              <th class="rl-th">Authorized Google Email</th>
+              <th class="rl-th">Added At</th>
+              <th class="rl-th text-right">Governance Action</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border">
             @for (item of entries(); track item.id) {
-              <tr>
-                <td class="px-4 py-3.5 font-medium text-primary">{{ item.email }}</td>
-                <td class="px-4 py-3.5 text-xs text-muted">
+              <tr class="transition-colors duration-state hover:bg-elevated/60">
+                <td class="rl-td">
+                  <div class="flex items-center gap-2.5">
+                    <span
+                      class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-elevated text-accent"
+                    >
+                      <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        verified_user
+                      </span>
+                    </span>
+                    <span class="font-mono text-mono-md text-primary">{{ item.email }}</span>
+                  </div>
+                </td>
+                <td class="rl-td font-mono text-mono-sm text-muted">
                   {{ item.createdAt | date: 'medium' }}
                 </td>
-                <td class="px-4 py-3.5 text-right">
+                <td class="rl-td text-right">
                   @if (entries().length <= 1) {
                     <span
-                      class="inline-flex min-h-touch items-center rounded-md bg-elevated px-3 py-1.5 text-xs font-medium text-muted"
+                      class="rl-badge-neutral min-h-touch px-3.5"
                       title="Cannot remove the last remaining Super Admin email"
                     >
-                      Last Admin Protected
+                      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                        lock
+                      </span>
+                      <span>Last Admin Protected</span>
                     </span>
                   } @else {
                     <button
                       type="button"
                       [disabled]="deletingId() === item.id"
                       (click)="onRemoveEmail(item)"
-                      class="inline-flex min-h-touch items-center rounded-md bg-status-danger-bg px-3.5 py-1.5 text-xs font-semibold text-status-danger transition hover:opacity-90 disabled:opacity-60"
+                      class="rl-btn-tonal-danger"
                     >
-                      {{ deletingId() === item.id ? 'Removing...' : 'Remove' }}
+                      <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                        person_remove
+                      </span>
+                      <span>
+                        {{ deletingId() === item.id ? 'Removing...' : 'Remove' }}
+                      </span>
                     </button>
                   }
                 </td>
               </tr>
             } @empty {
               <tr>
-                <td colspan="3" class="px-4 py-8 text-center text-sm text-muted">
+                <td colspan="3" class="px-4 py-10 text-center text-body-md text-muted">
                   {{ loading() ? 'Loading allowlist...' : 'No entries found.' }}
                 </td>
               </tr>
