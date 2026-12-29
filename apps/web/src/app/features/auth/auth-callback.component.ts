@@ -8,9 +8,18 @@ import { AuthService } from '../../core/services/auth.service';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex min-h-screen items-center justify-center bg-app px-4 text-primary">
-      <div class="rounded-lg border border-border bg-surface p-8 text-center">
-        <p class="text-base font-semibold text-primary">Completing Google Sign-In...</p>
-        <p class="mt-2 text-sm text-secondary">
+      <div class="rl-card max-w-sm text-center sm:p-8">
+        <div
+          class="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-accent text-accent-contrast"
+        >
+          <span class="material-symbols-outlined text-[24px]" aria-hidden="true">
+            sync_lock
+          </span>
+        </div>
+        <p class="mt-4 font-display text-headline-sm text-primary">
+          Completing Google Sign-In...
+        </p>
+        <p class="mt-2 text-body-md text-secondary">
           Verifying your RevLog workspace permissions and brand context.
         </p>
       </div>

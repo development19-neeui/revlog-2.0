@@ -8,6 +8,7 @@ import {
   OnInit,
   signal,
 } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import {
   ROLE_DISPLAY_LABELS,
   ROLE_KEYS,
@@ -18,22 +19,26 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { BrandUsersApiService } from '../../../core/services/brand-users-api.service';
+import {
+  resolveMembershipStatusBadgeClass,
+  resolveMembershipStatusDotClass,
+} from '../../../shared/ui/stitch-ui';
 
 type QueueFilter = 'ALL' | MembershipStatus;
 
 @Component({
   selector: 'app-brand-users-queue',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
       <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 class="text-2xl font-bold text-primary">
+          <h1 class="font-display text-headline-lg text-primary">
             Business Users & Multi-Role Queue
           </h1>
-          <p class="mt-1 text-sm text-secondary">
+          <p class="mt-1 text-body-md text-secondary">
             Approve or reject Business User onboarding requests and assign one or multiple
             operational roles simultaneously.
           </p>
@@ -43,66 +48,183 @@ type QueueFilter = 'ALL' | MembershipStatus;
           type="button"
           [disabled]="loading()"
           (click)="loadUsers()"
-          class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-4 py-2 text-sm font-medium text-primary transition hover:bg-elevated"
+          class="rl-btn-secondary"
         >
-          {{ loading() ? 'Refreshing...' : 'Refresh Queue' }}
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+            refresh
+          </span>
+          <span>{{ loading() ? 'Refreshing...' : 'Refresh Queue' }}</span>
         </button>
       </div>
 
-      <div class="flex flex-wrap gap-2">
-        @for (tab of filterTabs; track tab) {
-          <button
-            type="button"
-            (click)="activeFilter.set(tab)"
-            [class]="
-              activeFilter() === tab
-                ? 'inline-flex min-h-touch items-center rounded-md bg-brand px-4 py-2 text-xs font-semibold text-brand-contrast'
-                : 'inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-4 py-2 text-xs font-semibold text-secondary hover:bg-elevated hover:text-primary'
-            "
+      <!-- Stitch 4-Card Bento Summary Strip -->
+      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          (click)="activeFilter.set('PENDING')"
+          class="rl-card-hero flex flex-col items-start justify-between text-left transition duration-state hover:opacity-95"
+        >
+          <div class="flex w-full items-center justify-between">
+            <span class="text-label-sm font-semibold uppercase tracking-wider opacity-90">
+              Pending Requests
+            </span>
+            <span class="material-symbols-outlined text-[20px] opacity-90" aria-hidden="true">
+              person_add
+            </span>
+          </div>
+          <p class="mt-3 font-display text-display-lg tabular-nums">
+            {{ pendingCount() }}
+          </p>
+          <span class="mt-1 text-body-sm opacity-85">Awaiting role assignment</span>
+        </button>
+
+        <button
+          type="button"
+          (click)="activeFilter.set('APPROVED')"
+          class="rl-card flex flex-col items-start justify-between text-left transition duration-state hover:border-border-strong"
+        >
+          <div class="flex w-full items-center justify-between">
+            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
+              Approved Users
+            </span>
+            <span class="material-symbols-outlined text-[20px] text-status-ok" aria-hidden="true">
+              how_to_reg
+            </span>
+          </div>
+          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
+            {{ approvedCount() }}
+          </p>
+          <span class="mt-1 text-body-sm text-secondary">Active Tracker operators</span>
+        </button>
+
+        <div class="rl-card flex flex-col items-start justify-between">
+          <div class="flex w-full items-center justify-between">
+            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
+              Multi-Role Operators
+            </span>
+            <span class="material-symbols-outlined text-[20px] text-accent" aria-hidden="true">
+              workspace_premium
+            </span>
+          </div>
+          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
+            {{ multiRoleCount() }}
+          </p>
+          <span class="mt-1 text-body-sm text-secondary">2+ operational roles assigned</span>
+        </div>
+
+        <button
+          type="button"
+          (click)="activeFilter.set('REJECTED')"
+          class="rl-card flex flex-col items-start justify-between text-left transition duration-state hover:border-border-strong"
+        >
+          <div class="flex w-full items-center justify-between">
+            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
+              Declined / Revoked
+            </span>
+            <span class="material-symbols-outlined text-[20px] text-status-danger" aria-hidden="true">
+              person_off
+            </span>
+          </div>
+          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
+            {{ rejectedCount() }}
+          </p>
+          <span class="mt-1 text-body-sm text-secondary">Blocked from brand access</span>
+        </button>
+      </div>
+
+      <!-- Filter Pills & Search Bar -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap gap-2">
+          @for (tab of filterTabs; track tab) {
+            <button
+              type="button"
+              (click)="activeFilter.set(tab)"
+              [class]="
+                activeFilter() === tab
+                  ? 'rl-filter-pill rl-filter-pill-active'
+                  : 'rl-filter-pill'
+              "
+            >
+              <span>{{ tab }}</span>
+              <span class="font-mono text-mono-sm opacity-80">
+                {{ countForTab(tab) }}
+              </span>
+            </button>
+          }
+        </div>
+
+        <div class="relative w-full sm:w-72">
+          <span
+            class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+            aria-hidden="true"
           >
-            {{ tab }}
-          </button>
-        }
+            search
+          </span>
+          <input
+            type="search"
+            aria-label="Search business users"
+            [ngModel]="searchQuery()"
+            (ngModelChange)="searchQuery.set($event)"
+            placeholder="Search name, email, or phone..."
+            class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
+          />
+        </div>
       </div>
 
       @if (errorMessage()) {
         <div
           role="alert"
-          class="rounded-md border border-status-danger bg-status-danger-bg p-3.5 text-sm text-status-danger"
+          class="flex items-start gap-2.5 rounded-lg border border-status-danger bg-status-danger-bg p-3.5 text-body-md text-status-danger-fg"
         >
-          {{ errorMessage() }}
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+            error
+          </span>
+          <span>{{ errorMessage() }}</span>
         </div>
       }
 
       @if (successMessage()) {
         <div
           role="status"
-          class="rounded-md border border-status-ok bg-status-ok-bg p-3.5 text-sm text-status-ok"
+          class="flex items-start gap-2.5 rounded-lg border border-status-ok bg-status-ok-bg p-3.5 text-body-md text-status-ok-fg"
         >
-          {{ successMessage() }}
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+            check_circle
+          </span>
+          <span>{{ successMessage() }}</span>
         </div>
       }
 
       <div class="space-y-4">
         @for (user of filteredUsers(); track user.userId) {
-          <article class="rounded-lg border border-border bg-surface p-5">
+          <article class="rl-card">
             <div class="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div class="flex flex-wrap items-center gap-2.5">
-                  <h2 class="text-base font-bold text-primary">{{ user.fullName }}</h2>
-                  <span [class]="membershipBadgeClass(user.membershipStatus)">
-                    {{ user.membershipStatus }}
-                  </span>
+              <div class="flex items-start gap-3.5">
+                <div
+                  class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-elevated font-display text-label-lg font-bold text-primary"
+                >
+                  {{ user.fullName.slice(0, 2).toUpperCase() }}
                 </div>
-                <p class="mt-1 text-sm text-secondary">
-                  {{ user.email }}
-                  @if (user.phone) {
-                    <span> • {{ user.phone }}</span>
-                  }
-                </p>
-                <p class="mt-0.5 text-xs text-muted">
-                  Requested {{ user.joinedAt | date: 'medium' }}
-                </p>
+                <div>
+                  <div class="flex flex-wrap items-center gap-2.5">
+                    <h2 class="font-display text-title-md text-primary">
+                      {{ user.fullName }}
+                    </h2>
+                    <span [class]="membershipBadgeClass(user.membershipStatus)">
+                      <span [class]="membershipDotClass(user.membershipStatus)"></span>
+                      <span>{{ user.membershipStatus }}</span>
+                    </span>
+                  </div>
+                  <p class="mt-1 font-mono text-mono-md text-secondary">
+                    {{ user.email }}
+                    @if (user.phone) {
+                      <span> • {{ user.phone }}</span>
+                    }
+                  </p>
+                  <p class="mt-0.5 font-mono text-mono-sm text-muted">
+                    Requested {{ user.joinedAt | date: 'medium' }}
+                  </p>
+                </div>
               </div>
 
               <div class="flex flex-wrap items-center gap-2">
@@ -115,9 +237,12 @@ type QueueFilter = 'ALL' | MembershipStatus;
                       getDraftRoles(user.userId).length === 0
                     "
                     (click)="onApproveUser(user)"
-                    class="inline-flex min-h-touch items-center rounded-md bg-status-ok-bg px-4 py-2 text-xs font-semibold text-status-ok transition hover:opacity-90 disabled:opacity-50"
+                    class="rl-btn-tonal-ok"
                   >
-                    Approve & Assign Roles
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                      check_circle
+                    </span>
+                    <span>Approve & Assign Roles</span>
                   </button>
                   <button
                     type="button"
@@ -125,9 +250,12 @@ type QueueFilter = 'ALL' | MembershipStatus;
                       authService.isReadOnlyBrandView() || busyUserId() === user.userId
                     "
                     (click)="onRejectUser(user)"
-                    class="inline-flex min-h-touch items-center rounded-md bg-status-danger-bg px-4 py-2 text-xs font-semibold text-status-danger transition hover:opacity-90 disabled:opacity-50"
+                    class="rl-btn-tonal-danger"
                   >
-                    Reject
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                      cancel
+                    </span>
+                    <span>Reject</span>
                   </button>
                 } @else if (user.membershipStatus === 'APPROVED') {
                   <button
@@ -138,9 +266,12 @@ type QueueFilter = 'ALL' | MembershipStatus;
                       getDraftRoles(user.userId).length === 0
                     "
                     (click)="onSaveApprovedRoles(user)"
-                    class="inline-flex min-h-touch items-center rounded-md bg-brand px-4 py-2 text-xs font-semibold text-brand-contrast transition hover:bg-brand-hover disabled:opacity-50"
+                    class="rl-btn-primary px-4 py-2 text-label-sm"
                   >
-                    Save Updated Roles
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                      save
+                    </span>
+                    <span>Save Updated Roles</span>
                   </button>
                   <button
                     type="button"
@@ -148,9 +279,9 @@ type QueueFilter = 'ALL' | MembershipStatus;
                       authService.isReadOnlyBrandView() || busyUserId() === user.userId
                     "
                     (click)="onRejectUser(user)"
-                    class="inline-flex min-h-touch items-center rounded-md border border-border bg-elevated px-3.5 py-2 text-xs font-semibold text-status-danger transition hover:opacity-90 disabled:opacity-50"
+                    class="rl-btn-tonal-danger"
                   >
-                    Revoke Access
+                    <span>Revoke Access</span>
                   </button>
                 } @else {
                   <button
@@ -161,18 +292,23 @@ type QueueFilter = 'ALL' | MembershipStatus;
                       getDraftRoles(user.userId).length === 0
                     "
                     (click)="onApproveUser(user)"
-                    class="inline-flex min-h-touch items-center rounded-md bg-status-ok-bg px-4 py-2 text-xs font-semibold text-status-ok transition hover:opacity-90 disabled:opacity-50"
+                    class="rl-btn-tonal-ok"
                   >
-                    Re-Approve with Selected Roles
+                    <span>Re-Approve with Selected Roles</span>
                   </button>
                 }
               </div>
             </div>
 
-            <div class="mt-4 border-t border-border pt-4">
-              <p class="mb-2.5 text-xs font-semibold uppercase tracking-wide text-muted">
-                Operational Roles (Select 1 or more)
-              </p>
+            <div class="mt-5 border-t border-border pt-4">
+              <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <p class="text-label-sm font-semibold uppercase tracking-wider text-muted">
+                  Operational Roles (Select 1 or more)
+                </p>
+                <span class="font-mono text-mono-sm text-muted">
+                  {{ getDraftRoles(user.userId).length }} selected
+                </span>
+              </div>
               <div class="flex flex-wrap gap-2">
                 @for (role of allRoles; track role) {
                   <button
@@ -182,11 +318,13 @@ type QueueFilter = 'ALL' | MembershipStatus;
                     [attr.aria-pressed]="hasDraftRole(user.userId, role)"
                     [class]="
                       hasDraftRole(user.userId, role)
-                        ? 'inline-flex min-h-touch items-center gap-1.5 rounded-md border border-brand bg-brand px-3 py-1.5 text-xs font-semibold text-brand-contrast disabled:opacity-60'
-                        : 'inline-flex min-h-touch items-center gap-1.5 rounded-md border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-secondary hover:text-primary disabled:opacity-60'
+                        ? 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-brand bg-brand px-3.5 py-1.5 text-label-sm font-semibold text-brand-contrast transition duration-state disabled:opacity-60'
+                        : 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 py-1.5 text-label-sm font-medium text-secondary transition duration-state hover:border-border-strong hover:text-primary disabled:opacity-60'
                     "
                   >
-                    <span>{{ hasDraftRole(user.userId, role) ? '✓' : '+' }}</span>
+                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                      {{ hasDraftRole(user.userId, role) ? 'check' : 'add' }}
+                    </span>
                     <span>{{ roleLabels[role] }}</span>
                   </button>
                 }
@@ -194,7 +332,7 @@ type QueueFilter = 'ALL' | MembershipStatus;
             </div>
           </article>
         } @empty {
-          <div class="rounded-lg border border-border bg-surface p-10 text-center text-sm text-muted">
+          <div class="rl-card py-12 text-center text-body-md text-muted">
             {{
               loading()
                 ? 'Loading Business Users...'
@@ -220,6 +358,7 @@ export class BrandUsersQueueComponent implements OnInit {
   ];
 
   readonly activeFilter = signal<QueueFilter>('ALL');
+  readonly searchQuery = signal<string>('');
   readonly users = signal<BrandBusinessUserRecord[]>([]);
   readonly draftRolesByUser = signal<Record<string, RoleKey[]>>({});
   readonly loading = signal<boolean>(false);
@@ -227,13 +366,38 @@ export class BrandUsersQueueComponent implements OnInit {
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
 
+  readonly pendingCount = computed<number>(
+    () => this.users().filter((u) => u.membershipStatus === 'PENDING').length,
+  );
+  readonly approvedCount = computed<number>(
+    () => this.users().filter((u) => u.membershipStatus === 'APPROVED').length,
+  );
+  readonly multiRoleCount = computed<number>(
+    () =>
+      this.users().filter(
+        (u) => u.membershipStatus === 'APPROVED' && u.roles.length > 1,
+      ).length,
+  );
+  readonly rejectedCount = computed<number>(
+    () => this.users().filter((u) => u.membershipStatus === 'REJECTED').length,
+  );
+
   readonly filteredUsers = computed<BrandBusinessUserRecord[]>(() => {
     const filter = this.activeFilter();
-    const list = this.users();
-    if (filter === 'ALL') {
-      return list;
-    }
-    return list.filter((u) => u.membershipStatus === filter);
+    const query = this.searchQuery().trim().toLowerCase();
+    return this.users().filter((u) => {
+      if (filter !== 'ALL' && u.membershipStatus !== filter) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      return (
+        u.fullName.toLowerCase().includes(query) ||
+        u.email.toLowerCase().includes(query) ||
+        (u.phone ?? '').toLowerCase().includes(query)
+      );
+    });
   });
 
   constructor() {
@@ -248,6 +412,13 @@ export class BrandUsersQueueComponent implements OnInit {
 
   ngOnInit(): void {
     void this.loadUsers();
+  }
+
+  countForTab(tab: QueueFilter): number {
+    if (tab === 'ALL') {
+      return this.users().length;
+    }
+    return this.users().filter((u) => u.membershipStatus === tab).length;
   }
 
   async loadUsers(): Promise<void> {
@@ -320,9 +491,13 @@ export class BrandUsersQueueComponent implements OnInit {
         }),
       );
       this.replaceUserRecord(updated);
-      this.successMessage.set(`Approved ${updated.fullName} with ${updated.roles.length} role(s).`);
+      this.successMessage.set(
+        `Approved ${updated.fullName} with ${updated.roles.length} role(s).`,
+      );
     } catch (err) {
-      this.errorMessage.set(this.extractApiMessage(err, 'Failed to approve Business User'));
+      this.errorMessage.set(
+        this.extractApiMessage(err, 'Failed to approve Business User'),
+      );
     } finally {
       this.busyUserId.set(null);
     }
@@ -342,7 +517,9 @@ export class BrandUsersQueueComponent implements OnInit {
       this.replaceUserRecord(updated);
       this.successMessage.set(`Updated ${updated.fullName} status to REJECTED.`);
     } catch (err) {
-      this.errorMessage.set(this.extractApiMessage(err, 'Failed to reject Business User'));
+      this.errorMessage.set(
+        this.extractApiMessage(err, 'Failed to reject Business User'),
+      );
     } finally {
       this.busyUserId.set(null);
     }
@@ -373,14 +550,11 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   membershipBadgeClass(status: MembershipStatus): string {
-    switch (status) {
-      case 'APPROVED':
-        return 'inline-flex rounded-md bg-status-ok-bg px-2.5 py-0.5 text-xs font-semibold text-status-ok';
-      case 'PENDING':
-        return 'inline-flex rounded-md bg-status-warn-bg px-2.5 py-0.5 text-xs font-semibold text-status-warn';
-      case 'REJECTED':
-        return 'inline-flex rounded-md bg-status-danger-bg px-2.5 py-0.5 text-xs font-semibold text-status-danger';
-    }
+    return resolveMembershipStatusBadgeClass(status);
+  }
+
+  membershipDotClass(status: MembershipStatus): string {
+    return resolveMembershipStatusDotClass(status);
   }
 
   private replaceUserRecord(updated: BrandBusinessUserRecord): void {

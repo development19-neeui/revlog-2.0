@@ -18,18 +18,24 @@ import { SuperAdminApiService } from '../../../core/services/super-admin-api.ser
   template: `
     @if (authService.isSuperAdmin()) {
       <div class="flex items-center gap-2">
+        <span
+          class="material-symbols-outlined hidden text-[18px] text-muted xl:inline-flex"
+          aria-hidden="true"
+        >
+          visibility
+        </span>
         <label
           for="super-admin-brand-switcher"
-          class="hidden text-xs font-semibold uppercase tracking-wide text-muted lg:inline"
+          class="hidden text-label-sm font-semibold uppercase tracking-wider text-muted xl:inline"
         >
-          Inspect Brand:
+          Inspect:
         </label>
         <select
           id="super-admin-brand-switcher"
           aria-label="Super Admin Read-Only Brand Switcher"
           [value]="authService.selectedBrandOverrideId() ?? ''"
           (change)="onSelectBrand($event)"
-          class="min-h-touch rounded-md border border-border bg-elevated px-3 py-2 text-sm font-medium text-primary focus:border-brand focus:outline-none"
+          class="min-h-touch rounded-full border border-border bg-elevated px-4 py-2 text-label-sm font-semibold text-primary transition duration-state hover:border-border-strong focus:border-accent focus:outline-none"
         >
           <option value="">Global Governance (All Brands)</option>
           @for (brand of brands(); track brand.id) {
