@@ -5,7 +5,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { TransporterRecord } from '@revlog/shared-types';
+import type {
+  TransporterRecord,
+  TransporterRegionSummary,
+} from '@revlog/shared-types';
 import { RequestSupabaseService } from '../../database/supabase-user-client.factory';
 import type {
   CreateTransporterDto,
@@ -17,7 +20,7 @@ interface TransporterRow {
   id: string;
   brand_id: string;
   name: string;
-  regions: string[];
+  region_ids: string[];
   email: string;
   phone: string | null;
   requirements: Record<string, unknown> | null;
@@ -36,7 +39,7 @@ export class TransportersService {
   async list(
     brandId: string,
     search?: string,
-    region?: string,
+    regionId?: string,
   ): Promise<TransporterRecord[]> {
     const supabase = this.requestSupabase.getClient();
     let query = supabase
@@ -45,9 +48,9 @@ export class TransportersService {
       .eq('brand_id', brandId)
       .order('name', { ascending: true });
 
-    const trimmedRegion = region?.trim();
-    if (trimmedRegion) {
-      query = query.contains('regions', [trimmedRegion]);
+    const trimmedRegionId = regionId?.trim();
+    if (trimmedRegionId) {
+      query = query.contains('region_ids', [trimmedRegionId]);
     }
 
     const trimmedSearch = search?.trim();
@@ -63,20 +66,21 @@ export class TransportersService {
       throw new BadRequestException(`Failed to fetch transporters: ${error.message}`);
     }
 
-    return (data ?? []).map((row) => this.mapRow(row));
+    return this.enrichRegionLabels(brandId, data ?? []);
   }
 
   async create(
     brandId: string,
     dto: CreateTransporterDto,
   ): Promise<TransporterRecord> {
-    const normalizedRegions = await this.validateActiveRegions(brandId, dto.regions);
+    const validatedRegions = await this.validateActiveRegionIds(
+      brandId,
+      dto.regionIds,
+    );
     const normalizedEmail = dto.email.trim().toLowerCase();
     const trimmedName = dto.name.trim();
     const trimmedPhone = dto.phone?.trim() || null;
 
-    // Provision app_users (TRANSPORTER) + APPROVED membership FIRST so internal email
-    // conflicts fail cleanly before inserting into transporters.
     await this.provisionTransporterUser(
       brandId,
       normalizedEmail,
@@ -90,7 +94,7 @@ export class TransportersService {
       .insert({
         brand_id: brandId,
         name: trimmedName,
-        regions: normalizedRegions,
+        region_ids: validatedRegions.map((r) => r.id),
         email: normalizedEmail,
         phone: trimmedPhone,
         requirements: dto.requirements ?? {},
@@ -107,7 +111,7 @@ export class TransportersService {
       throw new BadRequestException(`Failed to create transporter: ${error.message}`);
     }
 
-    return this.mapRow(data);
+    return this.mapRow(data, validatedRegions);
   }
 
   async update(
@@ -153,8 +157,9 @@ export class TransportersService {
     if (dto.requirements !== undefined) {
       updatePayload['requirements'] = dto.requirements;
     }
-    if (dto.regions !== undefined) {
-      updatePayload['regions'] = await this.validateActiveRegions(brandId, dto.regions);
+    if (dto.regionIds !== undefined) {
+      const validated = await this.validateActiveRegionIds(brandId, dto.regionIds);
+      updatePayload['region_ids'] = validated.map((r) => r.id);
     }
 
     await this.provisionTransporterUser(brandId, nextEmail, nextName, nextPhone);
@@ -176,7 +181,8 @@ export class TransportersService {
       throw new BadRequestException(`Failed to update transporter: ${updateError.message}`);
     }
 
-    return this.mapRow(updated);
+    const [enriched] = await this.enrichRegionLabels(brandId, [updated]);
+    return enriched;
   }
 
   async remove(brandId: string, id: string): Promise<{ deleted: true; id: string }> {
@@ -226,53 +232,70 @@ export class TransportersService {
     }
   }
 
-  private async validateActiveRegions(
+  private async validateActiveRegionIds(
     brandId: string,
-    inputRegions: string[],
-  ): Promise<string[]> {
-    const activeRegions = await this.metadataService.getActiveRegions(brandId);
-    const activeByLower = new Map<string, string>(
-      activeRegions.map((r) => [r.toLowerCase(), r]),
+    inputRegionIds: string[],
+  ): Promise<TransporterRegionSummary[]> {
+    const dedupedIds = Array.from(
+      new Set(inputRegionIds.map((id) => id.trim()).filter(Boolean)),
     );
-
-    const matched: string[] = [];
-    const seen = new Set<string>();
-    const invalid: string[] = [];
-
-    for (const raw of inputRegions) {
-      const trimmed = raw.trim();
-      if (!trimmed) {
-        continue;
-      }
-      const lower = trimmed.toLowerCase();
-      const canonical = activeByLower.get(lower);
-      if (!canonical) {
-        invalid.push(trimmed);
-      } else if (!seen.has(lower)) {
-        seen.add(lower);
-        matched.push(canonical);
-      }
-    }
-
-    if (invalid.length > 0) {
+    if (dedupedIds.length === 0) {
       throw new BadRequestException(
-        `Unknown or inactive region(s): ${invalid.join(', ')}. Add them under /admin/metadata first.`,
+        'Select at least one active region for the transporter',
       );
     }
 
-    if (matched.length === 0) {
-      throw new BadRequestException('Select at least one active region for the transporter');
+    const activeRegions = await this.metadataService.getActiveItemsByKey(
+      brandId,
+      'REGION',
+    );
+    const activeById = new Map(
+      activeRegions.map((r) => [r.id, { id: r.id, label: r.metaValue }]),
+    );
+
+    const invalidIds = dedupedIds.filter((id) => !activeById.has(id));
+    if (invalidIds.length > 0) {
+      throw new BadRequestException(
+        `Unknown or inactive region UUID(s): ${invalidIds.join(', ')}. Configure active Regions under /admin/metadata first.`,
+      );
     }
 
-    return matched;
+    return dedupedIds.map((id) => activeById.get(id)!);
   }
 
-  private mapRow(row: TransporterRow): TransporterRecord {
+  private async enrichRegionLabels(
+    brandId: string,
+    rows: TransporterRow[],
+  ): Promise<TransporterRecord[]> {
+    const allIds: string[] = [];
+    for (const r of rows) {
+      for (const id of r.region_ids ?? []) {
+        allIds.push(id);
+      }
+    }
+
+    const labelMap = await this.metadataService.getItemsByIds(brandId, allIds);
+
+    return rows.map((row) => {
+      const regionIds = row.region_ids ?? [];
+      const regionLabels: TransporterRegionSummary[] = regionIds.map((id) => ({
+        id,
+        label: labelMap.get(id)?.metaValue ?? id,
+      }));
+      return this.mapRow(row, regionLabels);
+    });
+  }
+
+  private mapRow(
+    row: TransporterRow,
+    regionLabels: TransporterRegionSummary[],
+  ): TransporterRecord {
     return {
       id: row.id,
       brandId: row.brand_id,
       name: row.name,
-      regions: row.regions ?? [],
+      regionIds: row.region_ids ?? [],
+      regionLabels,
       email: row.email,
       phone: row.phone,
       requirements: row.requirements ?? {},

@@ -38,6 +38,18 @@ interface BrandUserRoleRow {
   role_key: RoleKey;
 }
 
+/**
+ * Ensures `'GENERAL'` is always included and ordered first for approved Business Users.
+ */
+export function normalizeApprovedBusinessUserRoles(
+  inputRoles?: readonly RoleKey[],
+): RoleKey[] {
+  const stageRoles = Array.from(
+    new Set((inputRoles ?? []).filter((role) => role !== 'GENERAL')),
+  );
+  return ['GENERAL', ...stageRoles];
+}
+
 @Injectable()
 export class BrandUsersService {
   constructor(private readonly requestSupabase: RequestSupabaseService) {}
@@ -95,6 +107,12 @@ export class BrandUsersService {
       if (!userObj || userObj.user_type !== 'BUSINESS_USER') {
         continue;
       }
+      const rawRoles = rolesMap.get(row.user_id) ?? [];
+      const roles =
+        row.status === 'APPROVED'
+          ? normalizeApprovedBusinessUserRoles(rawRoles)
+          : rawRoles;
+
       mapped.push({
         userId: row.user_id,
         membershipId: row.id,
@@ -102,12 +120,11 @@ export class BrandUsersService {
         fullName: userObj.full_name,
         phone: userObj.phone,
         membershipStatus: row.status,
-        roles: rolesMap.get(row.user_id) ?? [],
+        roles,
         joinedAt: row.created_at,
       });
     }
 
-    // Prioritize PENDING users at the top of the approval queue
     const statusPriority: Record<MembershipStatus, number> = {
       PENDING: 0,
       APPROVED: 1,
@@ -125,19 +142,16 @@ export class BrandUsersService {
     targetUserId: string,
     dto: DecideBusinessUserDto,
   ): Promise<BrandBusinessUserRecord> {
-    const uniqueRoles = Array.from(new Set(dto.roles ?? []));
-
-    if (dto.status === 'APPROVED' && uniqueRoles.length === 0) {
-      throw new BadRequestException(
-        'Assign at least one operational role when approving a Business User',
-      );
-    }
+    const rolesToPersist =
+      dto.status === 'APPROVED'
+        ? normalizeApprovedBusinessUserRoles(dto.roles)
+        : [];
 
     await this.invokeAccessUpdateRpc(
       brandId,
       targetUserId,
       dto.status,
-      dto.status === 'APPROVED' ? uniqueRoles : [],
+      rolesToPersist,
     );
 
     return this.fetchSingleBusinessUser(brandId, targetUserId);
@@ -148,12 +162,9 @@ export class BrandUsersService {
     targetUserId: string,
     dto: UpdateBusinessUserRolesDto,
   ): Promise<BrandBusinessUserRecord> {
-    const uniqueRoles = Array.from(new Set(dto.roles));
-    if (uniqueRoles.length === 0) {
-      throw new BadRequestException('At least one operational role is required');
-    }
+    const rolesToPersist = normalizeApprovedBusinessUserRoles(dto.roles);
 
-    await this.invokeAccessUpdateRpc(brandId, targetUserId, 'APPROVED', uniqueRoles);
+    await this.invokeAccessUpdateRpc(brandId, targetUserId, 'APPROVED', rolesToPersist);
 
     return this.fetchSingleBusinessUser(brandId, targetUserId);
   }

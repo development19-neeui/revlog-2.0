@@ -5,6 +5,7 @@ import type {
   BulkProductUpsertResponse,
   CustomMetadataRecord,
   DealerRecord,
+  MetadataGroupSettingDto,
   MetadataKey,
   PaginatedResult,
   ProductRecord,
@@ -18,21 +19,26 @@ import { ApiService } from './api.service';
 export interface CreateMetadataPayload {
   metaKey: MetadataKey;
   metaValue: string;
+  description?: string;
   parentId?: string;
+  meta?: Record<string, unknown>;
   isActive?: boolean;
 }
 
 export interface UpdateMetadataPayload {
   metaValue?: string;
+  description?: string | null;
   parentId?: string | null;
+  meta?: Record<string, unknown>;
   isActive?: boolean;
 }
 
 export interface ProductMutationPayload {
   sku: string;
   name: string;
-  productType?: string;
-  category?: string;
+  productTypeId?: string | null;
+  productGroupId?: string | null;
+  productCategoryId?: string | null;
 }
 
 export interface DealerMutationPayload {
@@ -43,12 +49,12 @@ export interface DealerMutationPayload {
   email?: string;
   phone?: string;
   address: string;
-  region: string;
+  regionId: string;
 }
 
 export interface TransporterMutationPayload {
   name: string;
-  regions: string[];
+  regionIds: string[];
   email: string;
   phone?: string;
   requirements?: Record<string, unknown>;
@@ -62,7 +68,22 @@ export class MasterDataApiService {
   private readonly http = inject(HttpClient);
   private readonly baseUrl = environment.apiBaseUrl.replace(/\/$/, '');
 
-  // Metadata
+  // Metadata Group Aliases
+  listGroupSettings(): Observable<MetadataGroupSettingDto[]> {
+    return this.api.get<MetadataGroupSettingDto[]>('/admin/metadata/groups');
+  }
+
+  updateGroupAlias(
+    metaKey: MetadataKey,
+    aliasLabel: string,
+  ): Observable<MetadataGroupSettingDto> {
+    return this.api.put<MetadataGroupSettingDto, { aliasLabel: string }>(
+      `/admin/metadata/groups/${metaKey}`,
+      { aliasLabel },
+    );
+  }
+
+  // Metadata Items
   listMetadata(
     metaKey?: MetadataKey,
     includeInactive = true,
@@ -90,11 +111,18 @@ export class MasterDataApiService {
     );
   }
 
+  toggleMetadataActive(id: string): Observable<CustomMetadataRecord> {
+    return this.api.patch<CustomMetadataRecord, Record<string, never>>(
+      `/admin/metadata/${id}/toggle-active`,
+      {},
+    );
+  }
+
   deleteMetadata(id: string): Observable<{ deleted: true; id: string }> {
     return this.api.delete<{ deleted: true; id: string }>(`/admin/metadata/${id}`);
   }
 
-  // Products (No pricing — LP-08)
+  // Products (No pricing — LP-08; Metadata UUIDs — Step 3A)
   listProducts(
     search?: string,
     page = 1,
@@ -151,10 +179,10 @@ export class MasterDataApiService {
   }
 
   // Dealers
-  listDealers(search?: string, region?: string): Observable<DealerRecord[]> {
+  listDealers(search?: string, regionId?: string): Observable<DealerRecord[]> {
     return this.api.get<DealerRecord[]>('/admin/dealers', {
       search: search?.trim() || undefined,
-      region: region?.trim() || undefined,
+      regionId: regionId?.trim() || undefined,
     });
   }
 
@@ -182,11 +210,11 @@ export class MasterDataApiService {
   // Transporters
   listTransporters(
     search?: string,
-    region?: string,
+    regionId?: string,
   ): Observable<TransporterRecord[]> {
     return this.api.get<TransporterRecord[]>('/admin/transporters', {
       search: search?.trim() || undefined,
-      region: region?.trim() || undefined,
+      regionId: regionId?.trim() || undefined,
     });
   }
 

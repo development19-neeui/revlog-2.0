@@ -36,9 +36,9 @@ export class TransportersController {
   list(
     @CurrentTenant() tenant: TenantContext,
     @Query('search') search?: string,
-    @Query('region') region?: string,
+    @Query('regionId') regionId?: string,
   ): Promise<TransporterRecord[]> {
-    return this.transportersService.list(tenant.brandId, search, region);
+    return this.transportersService.list(tenant.brandId, search, regionId);
   }
 
   @Post()

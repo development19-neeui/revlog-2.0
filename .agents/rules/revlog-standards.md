@@ -12,7 +12,7 @@ description: Mandatory engineering, security, UI, governance, and testing standa
 2. **Authentication & Governance Invariants:**
    - **Strict Google Sign-In Only:** All user types (`SUPER_ADMIN`, `BRAND_ADMIN`, `BUSINESS_USER`, `TRANSPORTER`) authenticate exclusively via Google OAuth—never add password or email OTP fallbacks (LP-04).
    - **Super Admin Governance & Read-Only Brand Mode:** Super Admins are managed in DB-backed `super_admin_allowlist` (seeded from `SUPER_ADMIN_EMAILS`). They can transition Brands between `APPROVED`, `REJECTED`, and `ON_HOLD` anytime, and inspect any Brand in strict **Read-Only** mode (`ReadOnlySuperAdminGuard` + RLS must block all `POST`/`PUT`/`PATCH`/`DELETE` brand operational writes with `403 Forbidden`).
-   - **Brand & Transporter Binding:** `BRAND_ADMIN` and `BUSINESS_USER` belong to **1 brand only**. `TRANSPORTER` users can belong to **multiple brands** and serve **multiple regions** (`regions TEXT[]`), accessing tickets solely via `v_transporter_tickets` (LP-02, LP-03).
+   - **Brand, Transporter & `GENERAL` Role Binding:** `BRAND_ADMIN` and `BUSINESS_USER` belong to **1 brand only**. Every approved `BUSINESS_USER` is automatically assigned and locked with the `GENERAL` role (granting read-only `GET` access on `/api/v1/tracker/*`), while stage write endpoints (`POST`/`PUT`/`PATCH`/`DELETE`) require the corresponding stage role or `BRAND_ADMIN`. `TRANSPORTER` users can belong to **multiple brands** and serve **multiple regions** (`region_ids UUID[]` referencing `custom_metadata.id`), accessing tickets solely via `v_transporter_tickets` (LP-02, LP-03).
 
 3. **Angular 22 PWA (`apps/web` — Tested with Vitest):**
    - Standalone components only (`NgModule` is forbidden).
@@ -29,8 +29,10 @@ description: Mandatory engineering, security, UI, governance, and testing standa
    - Return `409 Conflict` on any attempt to mutate a `CLOSED` or `REJECTED` return ticket.
    - Wrap all responses in `{ success: true, data, meta? }`.
 
-5. **Database (`supabase/migrations`):**
+5. **Database (`supabase/migrations`) & Metadata Referential Integrity:**
    - All schema changes must be written as timestamped SQL migration files.
+   - **UUID-Only Metadata Foreign Keys:** Relational tables (`products`, `dealers`, `transporters`, `doa_rules`, `return_tickets`) must NEVER store raw metadata strings—always reference `custom_metadata.id` UUIDs (`ON DELETE RESTRICT` / `region_ids UUID[]`).
+   - **Canonical Duplicate Blocking & Delete Protection:** `custom_metadata` enforces canonical uniqueness via generated `normalized_value` (`regexp_replace(lower(btrim(meta_value)), '[^a-z0-9]+', '', 'g')`) per `(brand_id, meta_key, parent_id)`. Deleting any metadata row referenced by child metadata or operational/master records must fail with `409 Conflict` (`"There are records found or linked to this metadata so it cannot be deleted"`).
    - **No Product Pricing in Schema:** Never add `unit_price` to `products` or `unit_price_snapshot` to `return_line_items`; return value (`initial_value`) is entered manually by users (LP-08).
    - Never run destructive `DROP TABLE` or `TRUNCATE` without explicit user approval.
    - Enforce `ok_qty + scrap_qty + damaged_qty = total_qty` at both DTO and PostgreSQL `CHECK` constraint levels.

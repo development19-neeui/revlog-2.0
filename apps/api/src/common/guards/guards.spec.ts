@@ -480,4 +480,62 @@ describe('RolesGuard', () => {
       ForbiddenException,
     );
   });
+
+  it('should grant GENERAL role Read-Only GET access on /api/v1/tracker/* while blocking stage mutations', () => {
+    const reflectorGet = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BRAND_ADMIN', 'BUSINESS_USER'])
+        .mockReturnValueOnce(['INITIATOR']),
+    } as unknown as Reflector;
+    const guardGet = new RolesGuard(reflectorGet);
+
+    const generalOnlyGetReq = {
+      method: 'GET',
+      url: '/api/v1/tracker/returns',
+      headers: {},
+      authContext: buildBaseAuthContext({ activeRoles: ['GENERAL'] }),
+    };
+    expect(
+      guardGet.canActivate(createMockExecutionContext(generalOnlyGetReq)),
+    ).toBe(true);
+
+    // Stage write POST on /api/v1/tracker/returns with only GENERAL must throw 403 Forbidden
+    const reflectorPost = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BRAND_ADMIN', 'BUSINESS_USER'])
+        .mockReturnValueOnce(['INITIATOR']),
+    } as unknown as Reflector;
+    const guardPost = new RolesGuard(reflectorPost);
+
+    const generalOnlyPostReq = {
+      method: 'POST',
+      url: '/api/v1/tracker/returns',
+      headers: {},
+      authContext: buildBaseAuthContext({ activeRoles: ['GENERAL'] }),
+    };
+    expect(() =>
+      guardPost.canActivate(createMockExecutionContext(generalOnlyPostReq)),
+    ).toThrow(ForbiddenException);
+
+    // Adding stage role INITIATOR unlocks POST on /api/v1/tracker/returns
+    const reflectorStageOk = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BRAND_ADMIN', 'BUSINESS_USER'])
+        .mockReturnValueOnce(['INITIATOR']),
+    } as unknown as Reflector;
+    const guardStageOk = new RolesGuard(reflectorStageOk);
+
+    const initiatorPostReq = {
+      method: 'POST',
+      url: '/api/v1/tracker/returns',
+      headers: {},
+      authContext: buildBaseAuthContext({ activeRoles: ['GENERAL', 'INITIATOR'] }),
+    };
+    expect(
+      guardStageOk.canActivate(createMockExecutionContext(initiatorPostReq)),
+    ).toBe(true);
+  });
 });

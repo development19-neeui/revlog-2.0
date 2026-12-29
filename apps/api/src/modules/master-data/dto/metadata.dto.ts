@@ -20,6 +20,11 @@ export class CreateMetadataDto {
   metaValue!: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  description?: string;
+
+  @IsOptional()
   @IsUUID()
   parentId?: string;
 
@@ -40,6 +45,11 @@ export class UpdateMetadataDto {
   metaValue?: string;
 
   @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  description?: string | null;
+
+  @IsOptional()
   @IsUUID()
   parentId?: string | null;
 
@@ -50,4 +60,11 @@ export class UpdateMetadataDto {
   @IsOptional()
   @IsBoolean()
   isActive?: boolean;
+}
+
+export class UpdateMetadataGroupAliasDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(80)
+  aliasLabel!: string;
 }

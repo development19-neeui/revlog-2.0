@@ -11,10 +11,11 @@ import {
 import { FormsModule } from '@angular/forms';
 import {
   ROLE_DISPLAY_LABELS,
-  ROLE_KEYS,
+  STAGE_ROLE_KEYS,
   type BrandBusinessUserRecord,
   type MembershipStatus,
   type RoleKey,
+  type StageRoleKey,
 } from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
@@ -25,6 +26,13 @@ import {
 } from '../../../shared/ui/stitch-ui';
 
 type QueueFilter = 'ALL' | MembershipStatus;
+
+export function buildPersistedRolesWithLockedGeneral(
+  stageRoles: readonly StageRoleKey[],
+): RoleKey[] {
+  const uniqueStages = Array.from(new Set(stageRoles));
+  return ['GENERAL', ...uniqueStages];
+}
 
 @Component({
   selector: 'app-brand-users-queue',
@@ -39,8 +47,9 @@ type QueueFilter = 'ALL' | MembershipStatus;
             Business Users & Multi-Role Queue
           </h1>
           <p class="mt-1 text-body-md text-secondary">
-            Approve or reject Business User onboarding requests and assign one or multiple
-            operational roles simultaneously.
+            Every approved Business User receives locked
+            <span class="font-mono">GENERAL</span> (Read-Only Tracker) access by default,
+            plus any combination of the 7 stage write roles below.
           </p>
         </div>
 
@@ -75,7 +84,7 @@ type QueueFilter = 'ALL' | MembershipStatus;
           <p class="mt-3 font-display text-display-lg tabular-nums">
             {{ pendingCount() }}
           </p>
-          <span class="mt-1 text-body-sm opacity-85">Awaiting role assignment</span>
+          <span class="mt-1 text-body-sm opacity-85">Awaiting approval</span>
         </button>
 
         <button
@@ -100,16 +109,16 @@ type QueueFilter = 'ALL' | MembershipStatus;
         <div class="rl-card flex flex-col items-start justify-between">
           <div class="flex w-full items-center justify-between">
             <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-              Multi-Role Operators
+              Stage-Role Operators
             </span>
             <span class="material-symbols-outlined text-[20px] text-accent" aria-hidden="true">
               workspace_premium
             </span>
           </div>
           <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
-            {{ multiRoleCount() }}
+            {{ stageRoleOperatorCount() }}
           </p>
-          <span class="mt-1 text-body-sm text-secondary">2+ operational roles assigned</span>
+          <span class="mt-1 text-body-sm text-secondary">1+ stage write roles assigned</span>
         </div>
 
         <button
@@ -232,9 +241,7 @@ type QueueFilter = 'ALL' | MembershipStatus;
                   <button
                     type="button"
                     [disabled]="
-                      authService.isReadOnlyBrandView() ||
-                      busyUserId() === user.userId ||
-                      getDraftRoles(user.userId).length === 0
+                      authService.isReadOnlyBrandView() || busyUserId() === user.userId
                     "
                     (click)="onApproveUser(user)"
                     class="rl-btn-tonal-ok"
@@ -242,7 +249,7 @@ type QueueFilter = 'ALL' | MembershipStatus;
                     <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
                       check_circle
                     </span>
-                    <span>Approve & Assign Roles</span>
+                    <span>Approve User</span>
                   </button>
                   <button
                     type="button"
@@ -261,9 +268,7 @@ type QueueFilter = 'ALL' | MembershipStatus;
                   <button
                     type="button"
                     [disabled]="
-                      authService.isReadOnlyBrandView() ||
-                      busyUserId() === user.userId ||
-                      getDraftRoles(user.userId).length === 0
+                      authService.isReadOnlyBrandView() || busyUserId() === user.userId
                     "
                     (click)="onSaveApprovedRoles(user)"
                     class="rl-btn-primary px-4 py-2 text-label-sm"
@@ -271,7 +276,7 @@ type QueueFilter = 'ALL' | MembershipStatus;
                     <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
                       save
                     </span>
-                    <span>Save Updated Roles</span>
+                    <span>Save Roles</span>
                   </button>
                   <button
                     type="button"
@@ -287,14 +292,12 @@ type QueueFilter = 'ALL' | MembershipStatus;
                   <button
                     type="button"
                     [disabled]="
-                      authService.isReadOnlyBrandView() ||
-                      busyUserId() === user.userId ||
-                      getDraftRoles(user.userId).length === 0
+                      authService.isReadOnlyBrandView() || busyUserId() === user.userId
                     "
                     (click)="onApproveUser(user)"
                     class="rl-btn-tonal-ok"
                   >
-                    <span>Re-Approve with Selected Roles</span>
+                    <span>Re-Approve User</span>
                   </button>
                 }
               </div>
@@ -303,27 +306,42 @@ type QueueFilter = 'ALL' | MembershipStatus;
             <div class="mt-5 border-t border-border pt-4">
               <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <p class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-                  Operational Roles (Select 1 or more)
+                  Tracker Access & Stage Write Roles
                 </p>
                 <span class="font-mono text-mono-sm text-muted">
-                  {{ getDraftRoles(user.userId).length }} selected
+                  GENERAL + {{ getDraftStageRoles(user.userId).length }} stage role(s)
                 </span>
               </div>
+
               <div class="flex flex-wrap gap-2">
-                @for (role of allRoles; track role) {
+                <!-- Locked Default GENERAL Role Badge -->
+                <span
+                  data-testid="locked-general-role"
+                  aria-disabled="true"
+                  title="Assigned automatically to every approved Business User for Read-Only Tracker visibility"
+                  class="inline-flex min-h-touch items-center gap-1.5 rounded-full border border-status-info bg-status-info-bg px-3.5 py-1.5 text-label-sm font-semibold text-status-info-fg"
+                >
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                    lock
+                  </span>
+                  <span>GENERAL (Default — Read-Only Tracker)</span>
+                </span>
+
+                <!-- 7 Optional Stage Roles -->
+                @for (role of stageRoles; track role) {
                   <button
                     type="button"
                     [disabled]="authService.isReadOnlyBrandView()"
-                    (click)="toggleDraftRole(user.userId, role)"
-                    [attr.aria-pressed]="hasDraftRole(user.userId, role)"
+                    (click)="toggleDraftStageRole(user.userId, role)"
+                    [attr.aria-pressed]="hasDraftStageRole(user.userId, role)"
                     [class]="
-                      hasDraftRole(user.userId, role)
+                      hasDraftStageRole(user.userId, role)
                         ? 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-brand bg-brand px-3.5 py-1.5 text-label-sm font-semibold text-brand-contrast transition duration-state disabled:opacity-60'
                         : 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 py-1.5 text-label-sm font-medium text-secondary transition duration-state hover:border-border-strong hover:text-primary disabled:opacity-60'
                     "
                   >
                     <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      {{ hasDraftRole(user.userId, role) ? 'check' : 'add' }}
+                      {{ hasDraftStageRole(user.userId, role) ? 'check' : 'add' }}
                     </span>
                     <span>{{ roleLabels[role] }}</span>
                   </button>
@@ -348,7 +366,7 @@ export class BrandUsersQueueComponent implements OnInit {
   readonly authService = inject(AuthService);
   private readonly brandUsersApi = inject(BrandUsersApiService);
 
-  readonly allRoles: readonly RoleKey[] = ROLE_KEYS;
+  readonly stageRoles: readonly StageRoleKey[] = STAGE_ROLE_KEYS;
   readonly roleLabels = ROLE_DISPLAY_LABELS;
   readonly filterTabs: readonly QueueFilter[] = [
     'ALL',
@@ -360,7 +378,7 @@ export class BrandUsersQueueComponent implements OnInit {
   readonly activeFilter = signal<QueueFilter>('ALL');
   readonly searchQuery = signal<string>('');
   readonly users = signal<BrandBusinessUserRecord[]>([]);
-  readonly draftRolesByUser = signal<Record<string, RoleKey[]>>({});
+  readonly draftStageRolesByUser = signal<Record<string, StageRoleKey[]>>({});
   readonly loading = signal<boolean>(false);
   readonly busyUserId = signal<string | null>(null);
   readonly errorMessage = signal<string | null>(null);
@@ -372,10 +390,12 @@ export class BrandUsersQueueComponent implements OnInit {
   readonly approvedCount = computed<number>(
     () => this.users().filter((u) => u.membershipStatus === 'APPROVED').length,
   );
-  readonly multiRoleCount = computed<number>(
+  readonly stageRoleOperatorCount = computed<number>(
     () =>
       this.users().filter(
-        (u) => u.membershipStatus === 'APPROVED' && u.roles.length > 1,
+        (u) =>
+          u.membershipStatus === 'APPROVED' &&
+          u.roles.some((r) => r !== 'GENERAL'),
       ).length,
   );
   readonly rejectedCount = computed<number>(
@@ -401,7 +421,6 @@ export class BrandUsersQueueComponent implements OnInit {
   });
 
   constructor() {
-    // Reload automatically if Super Admin switches to another Brand in the header dropdown
     effect(() => {
       const overrideId = this.authService.selectedBrandOverrideId();
       if (this.authService.isSuperAdmin() && overrideId) {
@@ -433,11 +452,13 @@ export class BrandUsersQueueComponent implements OnInit {
       const list = await firstValueFrom(this.brandUsersApi.listUsers());
       this.users.set(list);
 
-      const drafts: Record<string, RoleKey[]> = {};
+      const drafts: Record<string, StageRoleKey[]> = {};
       for (const u of list) {
-        drafts[u.userId] = [...u.roles];
+        drafts[u.userId] = u.roles.filter(
+          (r): r is StageRoleKey => r !== 'GENERAL',
+        );
       }
-      this.draftRolesByUser.set(drafts);
+      this.draftStageRolesByUser.set(drafts);
     } catch (err) {
       this.errorMessage.set(
         this.extractApiMessage(err, 'Failed to load brand Business Users'),
@@ -447,20 +468,20 @@ export class BrandUsersQueueComponent implements OnInit {
     }
   }
 
-  getDraftRoles(userId: string): RoleKey[] {
-    return this.draftRolesByUser()[userId] ?? [];
+  getDraftStageRoles(userId: string): StageRoleKey[] {
+    return this.draftStageRolesByUser()[userId] ?? [];
   }
 
-  hasDraftRole(userId: string, role: RoleKey): boolean {
-    return this.getDraftRoles(userId).includes(role);
+  hasDraftStageRole(userId: string, role: StageRoleKey): boolean {
+    return this.getDraftStageRoles(userId).includes(role);
   }
 
-  toggleDraftRole(userId: string, role: RoleKey): void {
+  toggleDraftStageRole(userId: string, role: StageRoleKey): void {
     if (this.authService.isReadOnlyBrandView()) {
       return;
     }
     this.successMessage.set(null);
-    this.draftRolesByUser.update((prev) => {
+    this.draftStageRolesByUser.update((prev) => {
       const current = prev[userId] ?? [];
       const next = current.includes(role)
         ? current.filter((r) => r !== role)
@@ -473,11 +494,9 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   async onApproveUser(user: BrandBusinessUserRecord): Promise<void> {
-    const selectedRoles = this.getDraftRoles(user.userId);
-    if (selectedRoles.length === 0) {
-      this.errorMessage.set('Select at least one operational role before approving.');
-      return;
-    }
+    const roles = buildPersistedRolesWithLockedGeneral(
+      this.getDraftStageRoles(user.userId),
+    );
 
     this.busyUserId.set(user.userId);
     this.errorMessage.set(null);
@@ -487,12 +506,12 @@ export class BrandUsersQueueComponent implements OnInit {
       const updated = await firstValueFrom(
         this.brandUsersApi.decideUser(user.userId, {
           status: 'APPROVED',
-          roles: selectedRoles,
+          roles,
         }),
       );
       this.replaceUserRecord(updated);
       this.successMessage.set(
-        `Approved ${updated.fullName} with ${updated.roles.length} role(s).`,
+        `Approved ${updated.fullName} with ${updated.roles.join(', ')}.`,
       );
     } catch (err) {
       this.errorMessage.set(
@@ -526,11 +545,9 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   async onSaveApprovedRoles(user: BrandBusinessUserRecord): Promise<void> {
-    const selectedRoles = this.getDraftRoles(user.userId);
-    if (selectedRoles.length === 0) {
-      this.errorMessage.set('Approved Business Users must keep at least one role.');
-      return;
-    }
+    const roles = buildPersistedRolesWithLockedGeneral(
+      this.getDraftStageRoles(user.userId),
+    );
 
     this.busyUserId.set(user.userId);
     this.errorMessage.set(null);
@@ -538,7 +555,7 @@ export class BrandUsersQueueComponent implements OnInit {
 
     try {
       const updated = await firstValueFrom(
-        this.brandUsersApi.updateRoles(user.userId, selectedRoles),
+        this.brandUsersApi.updateRoles(user.userId, roles),
       );
       this.replaceUserRecord(updated);
       this.successMessage.set(`Updated roles for ${updated.fullName}.`);
@@ -561,9 +578,11 @@ export class BrandUsersQueueComponent implements OnInit {
     this.users.update((list) =>
       list.map((u) => (u.userId === updated.userId ? updated : u)),
     );
-    this.draftRolesByUser.update((prev) => ({
+    this.draftStageRolesByUser.update((prev) => ({
       ...prev,
-      [updated.userId]: [...updated.roles],
+      [updated.userId]: updated.roles.filter(
+        (r): r is StageRoleKey => r !== 'GENERAL',
+      ),
     }));
   }
 

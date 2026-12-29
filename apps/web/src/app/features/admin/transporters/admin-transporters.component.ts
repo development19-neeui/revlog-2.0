@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   effect,
   inject,
   OnInit,
@@ -14,10 +15,15 @@ import {
   Validators,
 } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import type { TransporterRecord } from '@revlog/shared-types';
+import type {
+  CustomMetadataRecord,
+  MetadataGroupSettingDto,
+  TransporterRecord,
+} from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 export interface TransporterFormModel {
   name: FormControl<string>;
@@ -49,12 +55,12 @@ export function createTransporterForm(): FormGroup<TransporterFormModel> {
 
 export function toggleRegionSelection(
   current: readonly string[],
-  region: string,
+  regionId: string,
 ): string[] {
-  const exists = current.includes(region);
+  const exists = current.includes(regionId);
   return exists
-    ? current.filter((item) => item !== region)
-    : [...current, region];
+    ? current.filter((item) => item !== regionId)
+    : [...current, regionId];
 }
 
 @Component({
@@ -70,8 +76,9 @@ export function toggleRegionSelection(
             Multi-Region Transporters
           </h1>
           <p class="mt-1 text-body-md text-secondary">
-            Onboard logistics carriers with multi-region coverage. Saving a transporter
-            automatically provisions Google Sign-In access across one or multiple brands.
+            Onboard logistics carriers mapped to multiple UUID-backed
+            {{ regionAlias() }}. Saving a transporter automatically provisions Google
+            Sign-In access across one or multiple brands.
           </p>
         </div>
 
@@ -89,7 +96,7 @@ export function toggleRegionSelection(
         }
       </div>
 
-      <!-- Search & Region Filter -->
+      <!-- Search & Region UUID Filter -->
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2.5">
           <div class="relative w-full sm:w-72">
@@ -111,13 +118,13 @@ export function toggleRegionSelection(
 
           <select
             aria-label="Filter transporters by region"
-            [ngModel]="regionFilter()"
+            [ngModel]="regionFilterId()"
             (ngModelChange)="onRegionFilterChange($event)"
             class="min-h-touch rounded-full border border-border bg-surface px-4 py-2 text-label-sm font-semibold text-primary focus:border-accent focus:outline-none"
           >
-            <option value="">All Regions</option>
-            @for (r of activeRegions(); track r) {
-              <option [value]="r">{{ r }}</option>
+            <option value="">All {{ regionAlias() }}</option>
+            @for (r of activeRegions(); track r.id) {
+              <option [value]="r.id">{{ r.metaValue }}</option>
             }
           </select>
         </div>
@@ -156,7 +163,7 @@ export function toggleRegionSelection(
             <tr>
               <th class="rl-th">Transporter Name</th>
               <th class="rl-th">Google Sign-In Email & Phone</th>
-              <th class="rl-th">Served Regions</th>
+              <th class="rl-th">Served {{ regionAlias() }}</th>
               <th class="rl-th">Requirements</th>
               @if (!authService.isReadOnlyBrandView()) {
                 <th class="rl-th text-right">Actions</th>
@@ -177,10 +184,10 @@ export function toggleRegionSelection(
                 </td>
                 <td class="rl-td">
                   <div class="flex flex-wrap gap-1.5">
-                    @for (reg of carrier.regions; track reg) {
-                      <span class="rl-badge-info">{{ reg }}</span>
+                    @for (reg of carrier.regionLabels; track reg.id) {
+                      <span class="rl-badge-info">{{ reg.label }}</span>
                     } @empty {
-                      <span class="text-body-sm text-muted">No regions</span>
+                      <span class="text-body-sm text-muted">No {{ regionAlias() }}</span>
                     }
                   </div>
                 </td>
@@ -279,39 +286,41 @@ export function toggleRegionSelection(
               />
             </div>
 
-            <!-- Multi-Select Region Chips -->
+            <!-- Multi-Select Region UUID Chips -->
             <div>
               <div class="flex items-center justify-between gap-2">
-                <span class="rl-label">Served Regions (Select 1 or more) *</span>
+                <span class="rl-label">
+                  Served {{ regionAlias() }} (Select 1 or more) *
+                </span>
                 <span class="font-mono text-mono-sm text-muted">
-                  {{ selectedRegions().length }} selected
+                  {{ selectedRegionIds().length }} selected
                 </span>
               </div>
 
               @if (activeRegions().length === 0) {
                 <div class="mt-2 rounded-lg border border-status-warn bg-status-warn-bg p-3 text-body-sm text-status-warn-fg">
-                  No active Regions found.
+                  No active {{ regionAlias() }} found.
                   <a routerLink="/admin/metadata" class="ml-1 underline">
-                    Add Regions in Custom Metadata first.
+                    Add {{ regionAlias() }} in Custom Metadata first.
                   </a>
                 </div>
               } @else {
                 <div class="mt-2.5 flex flex-wrap gap-2">
-                  @for (region of activeRegions(); track region) {
+                  @for (region of activeRegions(); track region.id) {
                     <button
                       type="button"
-                      (click)="onToggleRegion(region)"
-                      [attr.aria-pressed]="selectedRegions().includes(region)"
+                      (click)="onToggleRegion(region.id)"
+                      [attr.aria-pressed]="selectedRegionIds().includes(region.id)"
                       [class]="
-                        selectedRegions().includes(region)
+                        selectedRegionIds().includes(region.id)
                           ? 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-brand bg-brand px-4 py-1.5 text-label-sm font-semibold text-brand-contrast transition duration-state'
                           : 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-border bg-elevated px-4 py-1.5 text-label-sm font-medium text-secondary transition duration-state hover:border-border-strong hover:text-primary'
                       "
                     >
                       <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
-                        {{ selectedRegions().includes(region) ? 'check' : 'add' }}
+                        {{ selectedRegionIds().includes(region.id) ? 'check' : 'add' }}
                       </span>
-                      <span>{{ region }}</span>
+                      <span>{{ region.metaValue }}</span>
                     </button>
                   }
                 </div>
@@ -319,7 +328,9 @@ export function toggleRegionSelection(
             </div>
 
             <div>
-              <label for="trReq" class="rl-label">Operational Requirements (Optional)</label>
+              <label for="trReq" class="rl-label">
+                Operational Requirements (Optional)
+              </label>
               <input
                 id="trReq"
                 type="text"
@@ -339,7 +350,7 @@ export function toggleRegionSelection(
               </button>
               <button
                 type="submit"
-                [disabled]="saving() || selectedRegions().length === 0"
+                [disabled]="saving() || selectedRegionIds().length === 0"
                 class="rl-btn-primary"
               >
                 {{
@@ -362,10 +373,11 @@ export class AdminTransportersComponent implements OnInit {
   private readonly masterDataApi = inject(MasterDataApiService);
 
   readonly transporters = signal<TransporterRecord[]>([]);
-  readonly activeRegions = signal<string[]>([]);
-  readonly selectedRegions = signal<string[]>([]);
+  readonly groupSettings = signal<MetadataGroupSettingDto[]>([]);
+  readonly activeRegions = signal<CustomMetadataRecord[]>([]);
+  readonly selectedRegionIds = signal<string[]>([]);
   readonly searchQuery = signal<string>('');
-  readonly regionFilter = signal<string>('');
+  readonly regionFilterId = signal<string>('');
   readonly loading = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
   readonly errorMessage = signal<string | null>(null);
@@ -374,6 +386,10 @@ export class AdminTransportersComponent implements OnInit {
   readonly formModalOpen = signal<boolean>(false);
   readonly editingTransporter = signal<TransporterRecord | null>(null);
   readonly transporterForm = createTransporterForm();
+
+  readonly regionAlias = computed<string>(() =>
+    resolveGroupAlias(this.groupSettings(), 'REGION'),
+  );
 
   constructor() {
     effect(() => {
@@ -394,12 +410,12 @@ export class AdminTransportersComponent implements OnInit {
   }
 
   onRegionFilterChange(value: string): void {
-    this.regionFilter.set(value);
+    this.regionFilterId.set(value);
     void this.loadTransporters();
   }
 
-  onToggleRegion(region: string): void {
-    this.selectedRegions.update((prev) => toggleRegionSelection(prev, region));
+  onToggleRegion(regionId: string): void {
+    this.selectedRegionIds.update((prev) => toggleRegionSelection(prev, regionId));
   }
 
   readRequirementNote(req: Record<string, unknown>): string {
@@ -413,15 +429,17 @@ export class AdminTransportersComponent implements OnInit {
       this.activeRegions.set([]);
       return;
     }
-    await Promise.all([this.loadRegions(), this.loadTransporters()]);
+    await Promise.all([this.loadRegionsAndAliases(), this.loadTransporters()]);
   }
 
-  async loadRegions(): Promise<void> {
+  async loadRegionsAndAliases(): Promise<void> {
     try {
-      const rows = await firstValueFrom(
-        this.masterDataApi.listMetadata('REGION', false),
-      );
-      this.activeRegions.set(rows.map((r) => r.metaValue));
+      const [groups, rows] = await Promise.all([
+        firstValueFrom(this.masterDataApi.listGroupSettings()),
+        firstValueFrom(this.masterDataApi.listMetadata('REGION', false)),
+      ]);
+      this.groupSettings.set(groups);
+      this.activeRegions.set(rows);
     } catch {
       this.activeRegions.set([]);
     }
@@ -432,7 +450,7 @@ export class AdminTransportersComponent implements OnInit {
     this.errorMessage.set(null);
     try {
       const rows = await firstValueFrom(
-        this.masterDataApi.listTransporters(this.searchQuery(), this.regionFilter()),
+        this.masterDataApi.listTransporters(this.searchQuery(), this.regionFilterId()),
       );
       this.transporters.set(rows);
     } catch (err) {
@@ -444,7 +462,7 @@ export class AdminTransportersComponent implements OnInit {
 
   openFormModal(carrier: TransporterRecord | null): void {
     this.editingTransporter.set(carrier);
-    this.selectedRegions.set(carrier ? [...carrier.regions] : []);
+    this.selectedRegionIds.set(carrier ? [...carrier.regionIds] : []);
     this.transporterForm.reset({
       name: carrier?.name ?? '',
       email: carrier?.email ?? '',
@@ -464,7 +482,7 @@ export class AdminTransportersComponent implements OnInit {
 
   async onSaveTransporter(): Promise<void> {
     this.transporterForm.markAllAsTouched();
-    if (this.transporterForm.invalid || this.selectedRegions().length === 0) {
+    if (this.transporterForm.invalid || this.selectedRegionIds().length === 0) {
       return;
     }
 
@@ -478,7 +496,7 @@ export class AdminTransportersComponent implements OnInit {
       name: raw.name.trim(),
       email: raw.email.trim().toLowerCase(),
       phone: raw.phone.trim() || undefined,
-      regions: this.selectedRegions(),
+      regionIds: this.selectedRegionIds(),
       requirements: raw.vehicleNotes.trim()
         ? { notes: raw.vehicleNotes.trim() }
         : {},
