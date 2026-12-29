@@ -140,3 +140,115 @@ export interface BrandBusinessUserRecord {
   roles: RoleKey[];
   joinedAt: string;
 }
+
+// ----------------------------------------------------------------------------
+// Step 3: Custom Metadata & Master Data Types
+// ----------------------------------------------------------------------------
+
+export const METADATA_KEYS = [
+  'REGION',
+  'RETURN_TYPE',
+  'RETURN_REASON',
+  'RETURN_SUB_REASON',
+  'INCHARGE_ROLE',
+] as const;
+export type MetadataKey = (typeof METADATA_KEYS)[number];
+
+export const METADATA_KEY_LABELS: Record<MetadataKey, string> = {
+  REGION: 'Regions',
+  RETURN_TYPE: 'Return Types',
+  RETURN_REASON: 'Return Reasons',
+  RETURN_SUB_REASON: 'Return Sub-Reasons',
+  INCHARGE_ROLE: 'In-charge Labels',
+};
+
+export interface CustomMetadataRecord {
+  id: string;
+  brandId: string;
+  metaKey: MetadataKey;
+  metaValue: string;
+  parentId: string | null;
+  parentValue?: string | null;
+  meta: Record<string, unknown>;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** LP-08: Intentionally omits any unit_price field. Return value is entered manually. */
+export interface ProductRecord {
+  id: string;
+  brandId: string;
+  sku: string;
+  name: string;
+  productType: string | null;
+  category: string | null;
+  extraAttrs: Record<string, unknown>;
+  legacyMongoId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaginatedResult<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface BulkProductRowError {
+  rowNumber: number;
+  sku: string;
+  name: string;
+  errors: string[];
+}
+
+export interface BulkProductRowPreview {
+  rowNumber: number;
+  sku: string;
+  name: string;
+  productType: string | null;
+  category: string | null;
+  isValid: boolean;
+  errors: string[];
+}
+
+export interface BulkProductUpsertResponse {
+  dryRun: boolean;
+  totalRows: number;
+  validCount: number;
+  upsertedCount: number;
+  errorCount: number;
+  rows: BulkProductRowPreview[];
+  errors: BulkProductRowError[];
+}
+
+export interface DealerRecord {
+  id: string;
+  brandId: string;
+  dealerCode: string;
+  name: string;
+  companyName: string | null;
+  businessType: string | null;
+  customerType: string | null;
+  email: string | null;
+  phone: string | null;
+  address: string;
+  region: string;
+  legacyMongoId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TransporterRecord {
+  id: string;
+  brandId: string;
+  name: string;
+  regions: string[];
+  email: string;
+  phone: string | null;
+  requirements: Record<string, unknown>;
+  legacyMongoId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

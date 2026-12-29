@@ -1,0 +1,128 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  Res,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type {
+  BulkProductUpsertResponse,
+  PaginatedResult,
+  ProductRecord,
+} from '@revlog/shared-types';
+import type { Response } from 'express';
+
+interface UploadedSpreadsheetFile {
+  buffer: Buffer;
+  originalname?: string;
+  mimetype?: string;
+  size?: number;
+}
+import {
+  AllowedUserTypes,
+  CurrentTenant,
+} from '../../common/decorators/auth.decorators';
+import { ReadOnlySuperAdminGuard } from '../../common/guards/read-only-super-admin.guard';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { SupabaseAuthGuard } from '../../common/guards/supabase-auth.guard';
+import { TenantGuard } from '../../common/guards/tenant.guard';
+import type { TenantContext } from '../../common/interfaces/authenticated-request.interface';
+import { CreateProductDto, UpdateProductDto } from './dto/products.dto';
+import { ProductsService } from './products.service';
+
+@Controller('admin/products')
+@UseGuards(SupabaseAuthGuard, ReadOnlySuperAdminGuard, TenantGuard, RolesGuard)
+export class ProductsController {
+  constructor(private readonly productsService: ProductsService) {}
+
+  @Get()
+  @AllowedUserTypes('BRAND_ADMIN', 'BUSINESS_USER')
+  list(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('search') search?: string,
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ): Promise<PaginatedResult<ProductRecord>> {
+    return this.productsService.list(
+      tenant.brandId,
+      search,
+      page ? Number(page) : 1,
+      limit ? Number(limit) : 25,
+    );
+  }
+
+  @Get('template')
+  @AllowedUserTypes('BRAND_ADMIN', 'BUSINESS_USER')
+  downloadTemplate(@Res() res: Response): void {
+    const buffer = this.productsService.generateTemplateWorkbook();
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="revlog-products-template.xlsx"',
+    );
+    res.send(buffer);
+  }
+
+  @Post()
+  @AllowedUserTypes('BRAND_ADMIN')
+  create(
+    @CurrentTenant() tenant: TenantContext,
+    @Body() dto: CreateProductDto,
+  ): Promise<ProductRecord> {
+    return this.productsService.create(tenant.brandId, dto);
+  }
+
+  @Post('bulk')
+  @AllowedUserTypes('BRAND_ADMIN')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }),
+  )
+  bulkUpsert(
+    @CurrentTenant() tenant: TenantContext,
+    @UploadedFile() file?: UploadedSpreadsheetFile,
+    @Query('dryRun') dryRun?: string,
+  ): Promise<BulkProductUpsertResponse> {
+    if (!file) {
+      throw new BadRequestException('Please attach an Excel (.xlsx/.xls/.csv) file');
+    }
+    return this.productsService.bulkUpsertFromBuffer(
+      tenant.brandId,
+      file.buffer,
+      dryRun === 'true',
+    );
+  }
+
+  @Patch(':id')
+  @AllowedUserTypes('BRAND_ADMIN')
+  update(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: UpdateProductDto,
+  ): Promise<ProductRecord> {
+    return this.productsService.update(tenant.brandId, id, dto);
+  }
+
+  @Delete(':id')
+  @AllowedUserTypes('BRAND_ADMIN')
+  remove(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<{ deleted: true; id: string }> {
+    return this.productsService.remove(tenant.brandId, id);
+  }
+}

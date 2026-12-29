@@ -1,0 +1,529 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  effect,
+  inject,
+  OnInit,
+  signal,
+} from '@angular/core';
+import {
+  FormControl,
+  FormGroup,
+  FormsModule,
+  ReactiveFormsModule,
+  Validators,
+} from '@angular/forms';
+import { RouterLink } from '@angular/router';
+import type { DealerRecord } from '@revlog/shared-types';
+import { firstValueFrom } from 'rxjs';
+import { AuthService } from '../../../core/services/auth.service';
+import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+
+@Component({
+  selector: 'app-admin-dealers',
+  standalone: true,
+  imports: [ReactiveFormsModule, FormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <section class="space-y-6">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 class="font-display text-headline-lg text-primary">Dealers Directory</h1>
+          <p class="mt-1 text-body-md text-secondary">
+            Manage authorized Dealers with server-generated Dealer Codes
+            (<span class="font-mono">DLR-XXXX</span>), mandatory pickup addresses, and
+            brand-scoped Regions.
+          </p>
+        </div>
+
+        @if (!authService.isReadOnlyBrandView()) {
+          <button
+            type="button"
+            (click)="openFormModal(null)"
+            class="rl-btn-primary"
+          >
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+              add
+            </span>
+            <span>Add Dealer</span>
+          </button>
+        }
+      </div>
+
+      <!-- Filters -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="relative w-full sm:w-72">
+            <span
+              class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+              aria-hidden="true"
+            >
+              search
+            </span>
+            <input
+              type="search"
+              aria-label="Search dealers"
+              [ngModel]="searchQuery()"
+              (ngModelChange)="onSearchChange($event)"
+              placeholder="Search code, name, or company..."
+              class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
+            />
+          </div>
+
+          <select
+            aria-label="Filter dealers by region"
+            [ngModel]="regionFilter()"
+            (ngModelChange)="onRegionFilterChange($event)"
+            class="min-h-touch rounded-full border border-border bg-surface px-4 py-2 text-label-sm font-semibold text-primary focus:border-accent focus:outline-none"
+          >
+            <option value="">All Regions</option>
+            @for (r of activeRegions(); track r) {
+              <option [value]="r">{{ r }}</option>
+            }
+          </select>
+        </div>
+
+        <span class="rl-badge-neutral font-mono text-mono-sm">
+          {{ dealers().length }} Dealer(s)
+        </span>
+      </div>
+
+      @if (errorMessage()) {
+        <div
+          role="alert"
+          class="flex items-start gap-2.5 rounded-lg border border-status-danger bg-status-danger-bg p-3.5 text-body-md text-status-danger-fg"
+        >
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">error</span>
+          <span>{{ errorMessage() }}</span>
+        </div>
+      }
+
+      @if (successMessage()) {
+        <div
+          role="status"
+          class="flex items-start gap-2.5 rounded-lg border border-status-ok bg-status-ok-bg p-3.5 text-body-md text-status-ok-fg"
+        >
+          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+            check_circle
+          </span>
+          <span>{{ successMessage() }}</span>
+        </div>
+      }
+
+      <!-- Dealers Table -->
+      <div class="rl-table-wrap">
+        <table class="min-w-full divide-y divide-border">
+          <thead class="bg-elevated">
+            <tr>
+              <th class="rl-th">Dealer Code</th>
+              <th class="rl-th">Dealer & Company</th>
+              <th class="rl-th">Region</th>
+              <th class="rl-th">Pickup Address</th>
+              <th class="rl-th">Contact</th>
+              @if (!authService.isReadOnlyBrandView()) {
+                <th class="rl-th text-right">Actions</th>
+              }
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-border">
+            @for (dealer of dealers(); track dealer.id) {
+              <tr class="transition-colors duration-state hover:bg-elevated/60">
+                <td class="rl-td">
+                  <span class="rl-badge-info font-mono text-mono-sm">
+                    {{ dealer.dealerCode }}
+                  </span>
+                </td>
+                <td class="rl-td">
+                  <p class="font-display text-title-md text-primary">{{ dealer.name }}</p>
+                  @if (dealer.companyName) {
+                    <p class="mt-0.5 text-body-sm text-secondary">
+                      {{ dealer.companyName }}
+                    </p>
+                  }
+                  @if (dealer.businessType || dealer.customerType) {
+                    <p class="mt-0.5 text-body-sm text-muted">
+                      {{ dealer.businessType ?? '' }}
+                      @if (dealer.businessType && dealer.customerType) {
+                        <span> • </span>
+                      }
+                      {{ dealer.customerType ?? '' }}
+                    </p>
+                  }
+                </td>
+                <td class="rl-td">
+                  <span class="rl-badge-neutral">{{ dealer.region }}</span>
+                </td>
+                <td class="rl-td max-w-xs text-body-sm text-secondary">
+                  {{ dealer.address }}
+                </td>
+                <td class="rl-td font-mono text-mono-sm text-secondary">
+                  <p>{{ dealer.email ?? '—' }}</p>
+                  @if (dealer.phone) {
+                    <p class="mt-0.5 text-muted">{{ dealer.phone }}</p>
+                  }
+                </td>
+                @if (!authService.isReadOnlyBrandView()) {
+                  <td class="rl-td">
+                    <div class="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        (click)="openFormModal(dealer)"
+                        class="rl-btn-secondary px-3.5 py-1.5 text-label-sm"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        (click)="onDeleteDealer(dealer)"
+                        class="rl-btn-tonal-danger"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                }
+              </tr>
+            } @empty {
+              <tr>
+                <td
+                  [attr.colspan]="authService.isReadOnlyBrandView() ? 5 : 6"
+                  class="px-4 py-12 text-center text-body-md text-muted"
+                >
+                  {{ loading() ? 'Loading dealers...' : 'No dealers found.' }}
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Add / Edit Dealer Modal -->
+      @if (formModalOpen()) {
+        <div
+          role="dialog"
+          aria-modal="true"
+          class="fixed inset-0 z-50 flex items-center justify-center bg-app/80 p-4 backdrop-blur-sm"
+        >
+          <form
+            [formGroup]="dealerForm"
+            (ngSubmit)="onSaveDealer()"
+            class="rl-card max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto shadow-modal sm:p-7"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="font-display text-headline-md text-primary">
+                {{ editingDealer() ? 'Edit Dealer' : 'Add Dealer' }}
+              </h2>
+              @if (editingDealer(); as ed) {
+                <span class="rl-badge-info font-mono text-mono-sm">{{ ed.dealerCode }}</span>
+              } @else {
+                <span class="rl-badge-neutral font-mono text-mono-sm">
+                  Code Auto-Generated
+                </span>
+              }
+            </div>
+
+            @if (activeRegions().length === 0) {
+              <div class="rounded-lg border border-status-warn bg-status-warn-bg p-3.5 text-body-sm text-status-warn-fg">
+                No active Regions configured yet.
+                <a routerLink="/admin/metadata" class="ml-1 underline">
+                  Add Regions in Custom Metadata first
+                </a>
+                before creating Dealers.
+              </div>
+            }
+
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label for="dlrName" class="rl-label">Dealer Name *</label>
+                <input
+                  id="dlrName"
+                  type="text"
+                  formControlName="name"
+                  placeholder="e.g., Apex Hardware"
+                  class="rl-input mt-1.5"
+                />
+              </div>
+
+              <div>
+                <label for="dlrRegion" class="rl-label">Region *</label>
+                <select id="dlrRegion" formControlName="region" class="rl-input mt-1.5">
+                  <option value="">-- Select Active Region --</option>
+                  @for (r of activeRegions(); track r) {
+                    <option [value]="r">{{ r }}</option>
+                  }
+                </select>
+              </div>
+            </div>
+
+            <div class="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label for="dlrCompany" class="rl-label">Company Name</label>
+                <input
+                  id="dlrCompany"
+                  type="text"
+                  formControlName="companyName"
+                  placeholder="Legal entity name"
+                  class="rl-input mt-1.5"
+                />
+              </div>
+              <div>
+                <label for="dlrBizType" class="rl-label">Business Type</label>
+                <input
+                  id="dlrBizType"
+                  type="text"
+                  formControlName="businessType"
+                  placeholder="e.g., Distributor"
+                  class="rl-input mt-1.5"
+                />
+              </div>
+              <div>
+                <label for="dlrCustType" class="rl-label">Customer Type</label>
+                <input
+                  id="dlrCustType"
+                  type="text"
+                  formControlName="customerType"
+                  placeholder="e.g., Tier-1"
+                  class="rl-input mt-1.5"
+                />
+              </div>
+            </div>
+
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label for="dlrEmail" class="rl-label">Email</label>
+                <input
+                  id="dlrEmail"
+                  type="email"
+                  formControlName="email"
+                  placeholder="dealer@company.com"
+                  class="rl-input mt-1.5 font-mono"
+                />
+              </div>
+              <div>
+                <label for="dlrPhone" class="rl-label">Phone</label>
+                <input
+                  id="dlrPhone"
+                  type="tel"
+                  formControlName="phone"
+                  placeholder="+91 98765 00001"
+                  class="rl-input mt-1.5 font-mono"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label for="dlrAddress" class="rl-label">Physical Pickup Address *</label>
+              <textarea
+                id="dlrAddress"
+                rows="3"
+                formControlName="address"
+                placeholder="Complete street address, city, and PIN code for transporter pickup"
+                class="rl-input mt-1.5"
+              ></textarea>
+            </div>
+
+            <div class="flex justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                (click)="closeFormModal()"
+                class="rl-btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                [disabled]="saving() || activeRegions().length === 0"
+                class="rl-btn-primary"
+              >
+                {{ saving() ? 'Saving...' : editingDealer() ? 'Save Dealer' : 'Create Dealer' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      }
+    </section>
+  `,
+})
+export class AdminDealersComponent implements OnInit {
+  readonly authService = inject(AuthService);
+  private readonly masterDataApi = inject(MasterDataApiService);
+
+  readonly dealers = signal<DealerRecord[]>([]);
+  readonly activeRegions = signal<string[]>([]);
+  readonly searchQuery = signal<string>('');
+  readonly regionFilter = signal<string>('');
+  readonly loading = signal<boolean>(false);
+  readonly saving = signal<boolean>(false);
+  readonly errorMessage = signal<string | null>(null);
+  readonly successMessage = signal<string | null>(null);
+
+  readonly formModalOpen = signal<boolean>(false);
+  readonly editingDealer = signal<DealerRecord | null>(null);
+
+  readonly dealerForm = new FormGroup({
+    name: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.required, Validators.minLength(2), Validators.maxLength(140)],
+    }),
+    companyName: new FormControl('', { nonNullable: true }),
+    businessType: new FormControl('', { nonNullable: true }),
+    customerType: new FormControl('', { nonNullable: true }),
+    email: new FormControl('', { nonNullable: true, validators: [Validators.email] }),
+    phone: new FormControl('', { nonNullable: true }),
+    address: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.required, Validators.minLength(5), Validators.maxLength(500)],
+    }),
+    region: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+  });
+
+  constructor() {
+    effect(() => {
+      const overrideId = this.authService.selectedBrandOverrideId();
+      if (this.authService.isSuperAdmin() && overrideId) {
+        void this.loadAll();
+      }
+    });
+  }
+
+  ngOnInit(): void {
+    void this.loadAll();
+  }
+
+  onSearchChange(value: string): void {
+    this.searchQuery.set(value);
+    void this.loadDealers();
+  }
+
+  onRegionFilterChange(value: string): void {
+    this.regionFilter.set(value);
+    void this.loadDealers();
+  }
+
+  async loadAll(): Promise<void> {
+    if (this.authService.isSuperAdmin() && !this.authService.selectedBrandOverrideId()) {
+      this.dealers.set([]);
+      this.activeRegions.set([]);
+      return;
+    }
+
+    await Promise.all([this.loadRegions(), this.loadDealers()]);
+  }
+
+  async loadRegions(): Promise<void> {
+    try {
+      const rows = await firstValueFrom(
+        this.masterDataApi.listMetadata('REGION', false),
+      );
+      this.activeRegions.set(rows.map((r) => r.metaValue));
+    } catch {
+      this.activeRegions.set([]);
+    }
+  }
+
+  async loadDealers(): Promise<void> {
+    this.loading.set(true);
+    this.errorMessage.set(null);
+    try {
+      const rows = await firstValueFrom(
+        this.masterDataApi.listDealers(this.searchQuery(), this.regionFilter()),
+      );
+      this.dealers.set(rows);
+    } catch (err) {
+      this.errorMessage.set(this.extractMessage(err, 'Failed to load dealers'));
+    } finally {
+      this.loading.set(false);
+    }
+  }
+
+  openFormModal(dealer: DealerRecord | null): void {
+    this.editingDealer.set(dealer);
+    this.dealerForm.reset({
+      name: dealer?.name ?? '',
+      companyName: dealer?.companyName ?? '',
+      businessType: dealer?.businessType ?? '',
+      customerType: dealer?.customerType ?? '',
+      email: dealer?.email ?? '',
+      phone: dealer?.phone ?? '',
+      address: dealer?.address ?? '',
+      region: dealer?.region ?? '',
+    });
+    this.formModalOpen.set(true);
+  }
+
+  closeFormModal(): void {
+    this.formModalOpen.set(false);
+    this.editingDealer.set(null);
+  }
+
+  async onSaveDealer(): Promise<void> {
+    this.dealerForm.markAllAsTouched();
+    if (this.dealerForm.invalid) {
+      return;
+    }
+
+    this.saving.set(true);
+    this.errorMessage.set(null);
+    this.successMessage.set(null);
+    const raw = this.dealerForm.getRawValue();
+    const editing = this.editingDealer();
+
+    const payload = {
+      name: raw.name.trim(),
+      companyName: raw.companyName.trim() || undefined,
+      businessType: raw.businessType.trim() || undefined,
+      customerType: raw.customerType.trim() || undefined,
+      email: raw.email.trim() || undefined,
+      phone: raw.phone.trim() || undefined,
+      address: raw.address.trim(),
+      region: raw.region,
+    };
+
+    try {
+      if (editing) {
+        const updated = await firstValueFrom(
+          this.masterDataApi.updateDealer(editing.id, payload),
+        );
+        this.successMessage.set(`Updated dealer ${updated.dealerCode}.`);
+      } else {
+        const created = await firstValueFrom(
+          this.masterDataApi.createDealer(payload),
+        );
+        this.successMessage.set(
+          `Created dealer ${created.name} (${created.dealerCode}).`,
+        );
+      }
+      this.closeFormModal();
+      await this.loadDealers();
+    } catch (err) {
+      this.errorMessage.set(this.extractMessage(err, 'Failed to save dealer'));
+    } finally {
+      this.saving.set(false);
+    }
+  }
+
+  async onDeleteDealer(dealer: DealerRecord): Promise<void> {
+    this.errorMessage.set(null);
+    try {
+      await firstValueFrom(this.masterDataApi.deleteDealer(dealer.id));
+      this.successMessage.set(`Deleted dealer ${dealer.dealerCode}.`);
+      await this.loadDealers();
+    } catch (err) {
+      this.errorMessage.set(this.extractMessage(err, 'Failed to delete dealer'));
+    }
+  }
+
+  private extractMessage(err: unknown, fallback: string): string {
+    if (typeof err === 'object' && err !== null && 'error' in err) {
+      const httpErr = err as { error?: { error?: { message?: string | string[] } } };
+      const msg = httpErr.error?.error?.message;
+      if (Array.isArray(msg)) {
+        return msg.join(', ');
+      }
+      if (typeof msg === 'string') {
+        return msg;
+      }
+    }
+    return err instanceof Error ? err.message : fallback;
+  }
+}
