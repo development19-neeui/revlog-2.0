@@ -14,6 +14,7 @@ export class AuthService {
       isSuperAdmin: authContext.isSuperAdmin,
       isReadOnlyBrandView: authContext.isReadOnlyBrandView,
       activeBrandId: authContext.activeBrandId,
+      activeBrandName: authContext.activeBrandName,
       appUser: authContext.appUser,
       memberships: authContext.memberships,
       roles: authContext.activeRoles,

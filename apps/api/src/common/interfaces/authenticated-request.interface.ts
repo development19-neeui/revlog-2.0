@@ -13,6 +13,7 @@ export interface ResolvedAuthContext {
   appUser: AppUserProfile | null;
   memberships: UserBrandMembershipSummary[];
   activeBrandId: string | null;
+  activeBrandName: string | null;
   activeRoles: RoleKey[];
   isReadOnlyBrandView: boolean;
 }

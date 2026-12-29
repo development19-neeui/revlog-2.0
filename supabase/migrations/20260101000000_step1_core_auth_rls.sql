@@ -316,6 +316,21 @@ GRANT EXECUTE ON FUNCTION public.is_super_admin() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.has_approved_brand_membership(UUID) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.is_brand_admin_for(UUID) TO authenticated;
 
+-- Table-level privileges for PostgREST roles (strict row/action enforcement handled by RLS below)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT SELECT, INSERT, UPDATE ON public.brands TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.super_admin_allowlist TO authenticated;
+GRANT SELECT, INSERT, UPDATE ON public.app_users TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_brand_memberships TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_roles TO authenticated;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO authenticated, service_role;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public
+  GRANT ALL ON SEQUENCES TO authenticated, service_role;
+
 -- ----------------------------------------------------------------------------
 -- 5. Strict Row Level Security (RLS) Policies
 -- ----------------------------------------------------------------------------
@@ -330,6 +345,7 @@ ALTER TABLE public.user_roles ENABLE ROW LEVEL SECURITY;
 --   Super Admin: SELECT and UPDATE (Approve / Reject / On Hold)
 --   Brand members / owner: SELECT own brand; APPROVED brands visible to authenticated for onboarding lookup
 --   Authenticated non-Super-Admin: INSERT new PENDING brand owned by caller email; Brand Admin UPDATE own brand
+DROP POLICY IF EXISTS brands_select_policy ON public.brands;
 CREATE POLICY brands_select_policy ON public.brands
   FOR SELECT
   TO authenticated
@@ -345,6 +361,7 @@ CREATE POLICY brands_select_policy ON public.brands
     )
   );
 
+DROP POLICY IF EXISTS brands_insert_policy ON public.brands;
 CREATE POLICY brands_insert_policy ON public.brands
   FOR INSERT
   TO authenticated
@@ -354,6 +371,7 @@ CREATE POLICY brands_insert_policy ON public.brands
     AND lower(owner_email) = lower(COALESCE(auth.jwt() ->> 'email', ''))
   );
 
+DROP POLICY IF EXISTS brands_update_policy ON public.brands;
 CREATE POLICY brands_update_policy ON public.brands
   FOR UPDATE
   TO authenticated
@@ -372,6 +390,7 @@ CREATE POLICY brands_update_policy ON public.brands
 -- 5.2 super_admin_allowlist:
 --   Super Admins get full SELECT/INSERT/UPDATE/DELETE;
 --   Any authenticated user can SELECT their own email row to resolve Super Admin status.
+DROP POLICY IF EXISTS super_admin_allowlist_select_policy ON public.super_admin_allowlist;
 CREATE POLICY super_admin_allowlist_select_policy ON public.super_admin_allowlist
   FOR SELECT
   TO authenticated
@@ -380,23 +399,27 @@ CREATE POLICY super_admin_allowlist_select_policy ON public.super_admin_allowlis
     OR lower(email) = lower(COALESCE(auth.jwt() ->> 'email', ''))
   );
 
+DROP POLICY IF EXISTS super_admin_allowlist_insert_policy ON public.super_admin_allowlist;
 CREATE POLICY super_admin_allowlist_insert_policy ON public.super_admin_allowlist
   FOR INSERT
   TO authenticated
   WITH CHECK (public.is_super_admin());
 
+DROP POLICY IF EXISTS super_admin_allowlist_update_policy ON public.super_admin_allowlist;
 CREATE POLICY super_admin_allowlist_update_policy ON public.super_admin_allowlist
   FOR UPDATE
   TO authenticated
   USING (public.is_super_admin())
   WITH CHECK (public.is_super_admin());
 
+DROP POLICY IF EXISTS super_admin_allowlist_delete_policy ON public.super_admin_allowlist;
 CREATE POLICY super_admin_allowlist_delete_policy ON public.super_admin_allowlist
   FOR DELETE
   TO authenticated
   USING (public.is_super_admin());
 
 -- 5.3 app_users (Operational user directory — Super Admin is SELECT-only on brand users):
+DROP POLICY IF EXISTS app_users_select_policy ON public.app_users;
 CREATE POLICY app_users_select_policy ON public.app_users
   FOR SELECT
   TO authenticated
@@ -416,6 +439,7 @@ CREATE POLICY app_users_select_policy ON public.app_users
     )
   );
 
+DROP POLICY IF EXISTS app_users_insert_self_policy ON public.app_users;
 CREATE POLICY app_users_insert_self_policy ON public.app_users
   FOR INSERT
   TO authenticated
@@ -440,6 +464,7 @@ CREATE POLICY app_users_insert_self_policy ON public.app_users
     )
   );
 
+DROP POLICY IF EXISTS app_users_update_policy ON public.app_users;
 CREATE POLICY app_users_update_policy ON public.app_users
   FOR UPDATE
   TO authenticated
@@ -459,6 +484,7 @@ CREATE POLICY app_users_update_policy ON public.app_users
   );
 
 -- 5.4 user_brand_memberships (Super Admin is strictly SELECT-only):
+DROP POLICY IF EXISTS user_brand_memberships_select_policy ON public.user_brand_memberships;
 CREATE POLICY user_brand_memberships_select_policy ON public.user_brand_memberships
   FOR SELECT
   TO authenticated
@@ -468,6 +494,7 @@ CREATE POLICY user_brand_memberships_select_policy ON public.user_brand_membersh
     OR public.has_approved_brand_membership(brand_id)
   );
 
+DROP POLICY IF EXISTS user_brand_memberships_insert_policy ON public.user_brand_memberships;
 CREATE POLICY user_brand_memberships_insert_policy ON public.user_brand_memberships
   FOR INSERT
   TO authenticated
@@ -479,6 +506,7 @@ CREATE POLICY user_brand_memberships_insert_policy ON public.user_brand_membersh
     )
   );
 
+DROP POLICY IF EXISTS user_brand_memberships_update_policy ON public.user_brand_memberships;
 CREATE POLICY user_brand_memberships_update_policy ON public.user_brand_memberships
   FOR UPDATE
   TO authenticated
@@ -491,6 +519,7 @@ CREATE POLICY user_brand_memberships_update_policy ON public.user_brand_membersh
     AND public.is_brand_admin_for(brand_id)
   );
 
+DROP POLICY IF EXISTS user_brand_memberships_delete_policy ON public.user_brand_memberships;
 CREATE POLICY user_brand_memberships_delete_policy ON public.user_brand_memberships
   FOR DELETE
   TO authenticated
@@ -500,6 +529,7 @@ CREATE POLICY user_brand_memberships_delete_policy ON public.user_brand_membersh
   );
 
 -- 5.5 user_roles (Super Admin is strictly SELECT-only):
+DROP POLICY IF EXISTS user_roles_select_policy ON public.user_roles;
 CREATE POLICY user_roles_select_policy ON public.user_roles
   FOR SELECT
   TO authenticated
@@ -509,6 +539,7 @@ CREATE POLICY user_roles_select_policy ON public.user_roles
     OR public.has_approved_brand_membership(brand_id)
   );
 
+DROP POLICY IF EXISTS user_roles_insert_policy ON public.user_roles;
 CREATE POLICY user_roles_insert_policy ON public.user_roles
   FOR INSERT
   TO authenticated
@@ -517,6 +548,7 @@ CREATE POLICY user_roles_insert_policy ON public.user_roles
     AND public.is_brand_admin_for(brand_id)
   );
 
+DROP POLICY IF EXISTS user_roles_update_policy ON public.user_roles;
 CREATE POLICY user_roles_update_policy ON public.user_roles
   FOR UPDATE
   TO authenticated
@@ -529,6 +561,7 @@ CREATE POLICY user_roles_update_policy ON public.user_roles
     AND public.is_brand_admin_for(brand_id)
   );
 
+DROP POLICY IF EXISTS user_roles_delete_policy ON public.user_roles;
 CREATE POLICY user_roles_delete_policy ON public.user_roles
   FOR DELETE
   TO authenticated

@@ -4,7 +4,7 @@ You are building **RevLog 2.0**, an enterprise Reverse Logistics Suite (Desktop 
 
 ## Source-of-Truth Documents
 Always consult these files before designing or modifying code:
-* **Client BRD (Read-Only):** `@docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md.md`
+* **Client BRD (Read-Only):** `@docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md`
 * **Technical Architecture & DB Design:** `@docs/architecture/technical_architecture_and_db.md`
 * **Code & Engineering Standards:** `@docs/standards/engineering_and_code_standards.md`
 * **Loopholes & Fix Register:** `@docs/architecture/loopholes_and_fixes_register.md`

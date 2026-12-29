@@ -217,7 +217,7 @@ Every contributor must follow these architectural invariants (enforced by code r
 
 New developers should read these documents in order:
 1. [GEMINI.md](./GEMINI.md) — Executive project context & 10-Step Roadmap
-2. [Business Requirements Document (BRD)](./docs/brd/RevLog%202.0%20-%20Business%20Requirements%20Document%20(BRD).md.md) — Functional business flows & stages
+2. [Business Requirements Document (BRD)](./docs/brd/RevLog%202.0%20-%20Business%20Requirements%20Document%20(BRD).md) — Functional business flows & stages
 3. [Technical Architecture & DB Design](./docs/architecture/technical_architecture_and_db.md) — System architecture, PostgreSQL/JSONB design, RLS & deployment
 4. [Loopholes & Fixes Register](./docs/architecture/loopholes_and_fixes_register.md) — Security/workflow edge cases and verification status (`LP-01` to `LP-15`)
 5. [Engineering & Code Standards](./docs/standards/engineering_and_code_standards.md) — Theme variables, Angular/NestJS patterns, and testing standards

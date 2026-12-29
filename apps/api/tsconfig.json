@@ -11,7 +11,7 @@
     "allowSyntheticDefaultImports": true,
     "sourceMap": true,
     "outDir": "./dist",
-    "incremental": true,
+    "incremental": false,
     "types": ["node", "jest"]
   },
   "include": ["src/**/*.ts", "api/**/*.ts", "test/**/*.ts"],

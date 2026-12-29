@@ -67,4 +67,22 @@ export class SupabaseClientService {
       throw new Error(error.message);
     }
   }
+
+  async uploadToSignedStorageUrl(
+    bucket: string,
+    path: string,
+    token: string,
+    fileBody: Blob | File,
+    contentType: string,
+  ): Promise<void> {
+    const { error } = await this.client.storage
+      .from(bucket)
+      .uploadToSignedUrl(path, token, fileBody, {
+        contentType,
+      });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+  }
 }

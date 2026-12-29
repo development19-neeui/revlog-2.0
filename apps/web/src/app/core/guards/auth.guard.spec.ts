@@ -22,6 +22,8 @@ describe('authGuard & adminSurfaceGuard', () => {
     const authServiceMock = {
       initialize: vi.fn().mockResolvedValue(undefined),
       isAuthenticated: vi.fn().mockReturnValue(false),
+      blockingAccountState: vi.fn().mockReturnValue(null),
+      isSuperAdmin: vi.fn().mockReturnValue(false),
       me: vi.fn().mockReturnValue(null),
     };
 
@@ -40,6 +42,57 @@ describe('authGuard & adminSurfaceGuard', () => {
     expect((result as UrlTree).toString()).toBe('/login?redirect=%2Ftracker');
   });
 
+  it('should route first-time Google Sign-In users without app_users profile to /onboarding', async () => {
+    const authServiceMock = {
+      initialize: vi.fn().mockResolvedValue(undefined),
+      isAuthenticated: vi.fn().mockReturnValue(true),
+      blockingAccountState: vi.fn().mockReturnValue('NEEDS_ONBOARDING'),
+      isSuperAdmin: vi.fn().mockReturnValue(false),
+      me: vi.fn().mockReturnValue(null),
+    };
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: authServiceMock },
+      ],
+    });
+
+    const result = await TestBed.runInInjectionContext(() =>
+      authGuard(mockRoute, mockState),
+    );
+
+    expect(result instanceof UrlTree).toBe(true);
+    expect((result as UrlTree).toString()).toBe('/onboarding');
+  });
+
+  it('should lock out users and redirect to /account-status when Brand is placed ON_HOLD', async () => {
+    const authServiceMock = {
+      initialize: vi.fn().mockResolvedValue(undefined),
+      isAuthenticated: vi.fn().mockReturnValue(true),
+      blockingAccountState: vi.fn().mockReturnValue('BRAND_ON_HOLD'),
+      isSuperAdmin: vi.fn().mockReturnValue(false),
+      me: vi.fn().mockReturnValue(null),
+    };
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: authServiceMock },
+      ],
+    });
+
+    const adminResult = await TestBed.runInInjectionContext(() =>
+      adminSurfaceGuard(mockRoute, { url: '/admin/users' } as RouterStateSnapshot),
+    );
+    const trackerResult = await TestBed.runInInjectionContext(() =>
+      authGuard(mockRoute, mockState),
+    );
+
+    expect((adminResult as UrlTree).toString()).toBe('/account-status');
+    expect((trackerResult as UrlTree).toString()).toBe('/account-status');
+  });
+
   it('should redirect TRANSPORTER users away from /admin to /tracker', async () => {
     const transporterMe: AuthMeResponse = {
       authUserId: 'auth-t-1',
@@ -47,6 +100,7 @@ describe('authGuard & adminSurfaceGuard', () => {
       isSuperAdmin: false,
       isReadOnlyBrandView: false,
       activeBrandId: '11111111-1111-4111-8111-111111111111',
+      activeBrandName: 'Bansa Tools',
       appUser: {
         id: 'u-1',
         authUserId: 'auth-t-1',
@@ -65,6 +119,8 @@ describe('authGuard & adminSurfaceGuard', () => {
     const authServiceMock = {
       initialize: vi.fn().mockResolvedValue(undefined),
       isAuthenticated: vi.fn().mockReturnValue(true),
+      blockingAccountState: vi.fn().mockReturnValue(null),
+      isSuperAdmin: vi.fn().mockReturnValue(false),
       me: vi.fn().mockReturnValue(transporterMe),
     };
 
