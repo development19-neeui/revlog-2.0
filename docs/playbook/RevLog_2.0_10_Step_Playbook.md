@@ -1,7 +1,7 @@
 # **RevLog 2.0 — 10-Step Enterprise Vibe Coding Playbook (Antigravity IDE / AI Pro)**
 
 **Prepared By:** Enterprise Senior Project Manager  
-**Target Stack:** Angular 22 (Standalone \+ PWA \+ Vitest) • NestJS (TypeScript \+ Jest) • Supabase Cloud (PostgreSQL, JSONB, RLS, Auth, Storage, Realtime, pg\_cron) • Resend • Vercel • GitHub Actions  
+**Target Stack:** Angular (Latest Stable, Standalone \+ PWA \+ Vitest) • NestJS (TypeScript \+ Jest) • Supabase Cloud (PostgreSQL, JSONB, RLS, Auth, Storage, Realtime, pg\_cron) • Resend • Vercel • GitHub Actions  
 **Development IDE:** Google Antigravity IDE (AI Pro — Gemini 4 Carbon & Gemini 4 Neon)  
 **Document Purpose:** End-to-end, step-by-step execution playbook where each of the 10 steps delivers a runnable, testable increment with exact inputs, skills, prompts, verification tests, and change-control gates.
 
@@ -103,7 +103,7 @@ Execute these steps strictly in order. For every step, attach the listed documen
 `6. Frontend uses Vitest; Backend uses Jest.`
 
 `Then scaffold and build:`  
-``1. **Monorepo Structure:** Root `package.json` workspaces for `apps/web` (Angular 22, standalone only, Tailwind CSS, PWA `@angular/pwa`, Vitest), `apps/api` (NestJS, TypeScript, Jest, Zod env validation), `packages/shared-types`, and `supabase/migrations`. Configure root `.eslintrc.json` (no `any` error) and `.prettierrc`.``  
+``1. **Monorepo Structure:** Root `package.json` workspaces for `apps/web` (Angular latest stable, standalone only, Tailwind CSS, PWA `@angular/pwa`, Vitest), `apps/api` (NestJS, TypeScript, Jest, Zod env validation), `packages/shared-types`, and `supabase/migrations`. Configure root `.eslintrc.json` (no `any` error) and `.prettierrc`.``  
 ``2. **Database Migration (`supabase/migrations/20260101000000_step1_core_auth_rls.sql`):**``  
    ``- Create `brands` (status CHECK: `'PENDING'`, `'APPROVED'`, `'REJECTED'`, `'ON_HOLD'`; include `warehouse_address TEXT`), `super_admin_allowlist` (email UNIQUE, added_by, created_at), `app_users` (migration-safe `auth_user_id UUID UNIQUE`, `legacy_mongo_id TEXT UNIQUE`, `email`, `full_name`, `phone`, `user_type`), `user_brand_memberships`, and `user_roles`.``  
    ``- Enforce 1:1 brand uniqueness for `BRAND_ADMIN` and `BUSINESS_USER` via a partial unique index or trigger, while allowing multi-brand memberships for `TRANSPORTER`.``  
@@ -162,6 +162,53 @@ Execute these steps strictly in order. For every step, attach the listed documen
 > * Sign in as Super Admin, Approve the brand, test putting it **On Hold** (confirm Brand Admin is blocked), then re-Approve it.  
 > * Test the Super Admin **Brand Switcher** and confirm the Read-Only banner appears and write actions are blocked.  
 > * Sign in with a third Gmail account as a Business User, approve them as Brand Admin, and assign multiple roles (e.g., Initiator \+ Warehouse In-charge).
+
+### **Step 2A: Stitch MCP Design System Integration, Governance Sync & Step 1–2 UI Retrofit**
+
+* **Recommended AI Pro Model:** Gemini 4 Neon (or Gemini 4 Carbon if you prefer stricter config refactoring)  
+* **Skill to Invoke:** `build-vertical-slice` (UI & Design Governance pass — zero DB/API breaking changes)  
+* **Inputs / Documents to Attach:**  
+  * `GEMINI.md`  
+  * `.agents/rules/revlog-standards.md`  
+  * `.agents/skills/build-vertical-slice/SKILL.md`  
+  * `docs/playbook/RevLog_2.0_10_Step_Playbook.md`  
+  * `apps/web/src/styles/theme.css`  
+* **External MCP Source:** Connected **Google Stitch MCP** (`RevLog 2.0`)  
+* **Workable Deliverable:** Unified visual design system extracted from Stitch, existing Step 1–2 screens restyled to match Stitch across Desktop/Tablet/Mobile with zero functional regressions, and all Antigravity orchestration files updated so Steps 3–10 follow the same visual language automatically.
+
+**Antigravity Prompt (Copy & Paste):**  
+Execute **\*\*Step 2A (Stitch MCP Design System Integration, Orchestration Sync & Step 1–2 UI Alignment)\*\*** for RevLog 2.0 before we begin Step 3\.  
+CRITICAL GOVERNANCE PRINCIPLE — "STITCH AS VISUAL REFERENCE ONLY":  
+\- Use the connected **\*\*Stitch MCP server\*\*** (\`RevLog 2.0\`) strictly as our **\*\*visual & UX reference\*\*** (color palette, typography, spacing, border radii, elevation, navigation patterns, card/table styling, and Desktop / Tablet / Phone responsive layouts).  
+\- **\*\*NEVER copy Stitch screens blindly or alter our locked business logic.\*\*** Whenever a Stitch screen conflicts with our BRD, \`GEMINI.md\`, or locked decisions (for example: no product pricing in schema, strict Google Sign-In only, Super Admin Read-Only Brand Switcher banner, \`ON\_HOLD\` lockout, multi-region transporters, or \`44px\` minimum iPad touch targets), **\*\*our locked functionality in** \`GEMINI.md\` **and the Playbook ALWAYS wins.\*\***  
+Execute these 5 tasks in order:  
+1\. **\*\*Extract Design DNA via Stitch MCP (**\`docs/design/DESIGN\_SYSTEM.md\`**):\*\***  
+   \- Use Stitch MCP (\`get\_project\`, \`list\_screens\`, \`get\_screen\`) to inspect \`RevLog 2.0\` (including Desktop, Tablet, and Phone screens plus the Stitch style guide).  
+   \- Generate \`docs/design/DESIGN\_SYSTEM.md\` documenting:  
+     \- Extracted visual tokens (brand primary/secondary, surfaces, borders, status colors, typography scale, font family, spacing, radii, shadows) mapped to our CSS custom properties for both **\*\*Light\*\*** and **\*\*Dark\*\*** modes.  
+     \- Reusable UI patterns (top nav/sidebar shell, KPI cards, data tables, modals/drawers, form inputs, status badges, mobile/iPad bottom or collapsible nav).  
+     \- A **\*\*Screen-to-Route Mapping Table\*\*** mapping each Stitch screen name/ID to its corresponding RevLog 2.0 route (\`/login\`, \`/onboarding\`, \`/admin/\*\`, \`/tracker/\*\`) and target Step (Steps 1–9), noting any functional differences where RevLog 2.0 rules override the Stitch mockup.  
+2\. **\*\*Update Antigravity Orchestration Files (So Steps 3–10 Inherit Stitch Automatically):\*\***  
+   \- **\*\***\`GEMINI.md\`**:\*\*** Add \`docs/design/DESIGN\_SYSTEM.md\` under *\*Source-of-Truth Documents\**, add **\*\*Step 2A\*\*** between Step 2 and Step 3 in the *\*Vertical Delivery Roadmap\**, and add a core invariant stating that all UI work must reference \`docs/design/DESIGN\_SYSTEM.md\` and the Stitch MCP project visually while strictly following RevLog 2.0's locked functional spec.  
+   \- **\*\***\`.agents/rules/revlog-standards.md\`**:\*\*** Under Section 3 (*\*Angular 22 PWA\**), add a mandatory rule: match the visual tokens, typography, spacing, and responsive patterns in \`docs/design/DESIGN\_SYSTEM.md\` (derived from Stitch MCP) across Desktop (\`/admin/\*\`) and Tablet/Phone (\`/tracker/\*\`), using only \`var(--color-\*)\` tokens (zero hardcoded hex colors) while keeping all functional requirements governed by \`GEMINI.md\`.  
+   \- **\*\***\`.agents/skills/build-vertical-slice/SKILL.md\`**:\*\***  
+     \- Update the skill to reference the **\*\*10-Step Roadmap\*\*** (instead of the old "Slice" wording).  
+     \- Add a step inside **\*\*Step 5: Frontend (**\`apps/web/\`**)\*\*** instructing the agent to consult \`docs/design/DESIGN\_SYSTEM.md\` (and fetch the matching reference screen from Stitch MCP if needed for layout cues) before building new screens, adapting the layout to the step's exact functional spec rather than copying Stitch verbatim.  
+   \- **\*\***\`docs/playbook/RevLog\_2.0\_10\_Step\_Playbook.md\`**:\*\*** Add **\*\*Step 2A\*\*** to Section 3 (Roadmap Table) and Section 4 (Detailed Execution Playbook) between Step 2 and Step 3\.  
+3\. **\*\*Sync Theme Tokens & Shared UI Primitives (**\`apps/web\`**):\*\***  
+   \- Update \`apps/web/src/styles/theme.css\` so \`--color-bg-\*\`, \`--color-brand-\*\`, \`--color-text-\*\`, \`--color-border\`, \`--color-status-\*\`, typography, and radius tokens reflect the Stitch style guide across both \`\[data-theme="light"\]\` and \`\[data-theme="dark"\]\` (maintain WCAG AA contrast in both modes and preserve \`--touch-target-min: 44px\`).  
+   \- Update shared shell/button/card/badge/table utility classes in \`apps/web/src/app/shared/\` so future steps reuse the exact Stitch visual language cleanly.  
+4\. **\*\*Retrofit Existing Step 1 & Step 2 Angular Screens (Visual Polish Only):\*\***  
+   \- Restyle the existing screens built in Steps 1 & 2 to match the Stitch aesthetic across Desktop, Tablet (iPad), and Phone viewports:  
+     \- \`/login\` (Google Sign-In page)  
+     \- \`/onboarding\` (Brand Registration, Business User Registration, Pending / On-Hold / Rejected status screens)  
+     \- \`/admin\` & \`/tracker\` app shells (navigation bar, Light/Dark toggle, iOS Add-to-Home-Screen banner, Read-Only Brand Switcher banner)  
+     \- \`/admin/super\` (Brands Governance Table & Super Admin Allowlist)  
+     \- \`/admin/users\` (Business User Approval Queue & Multi-Role assignment)  
+   \- **\*\*Zero Functional Regressions:\*\*** Do NOT modify NestJS API endpoints, database migrations, RLS policies, route paths, or guard logic. Keep standalone components, Signals, \`@if\`/\`@for\`, \`ChangeDetectionStrategy.OnPush\`, and zero hardcoded hex colors.  
+5\. **\*\*Verification:\*\***  
+   \- Run \`npm run lint\`, \`npm run typecheck\`, and \`npm run test\` (Vitest \+ Jest). Fix any broken snapshots/selectors in Vitest tests caused by markup updates.  
+   \- Summarize what tokens were updated, which screens were restyled, and any Stitch-vs-BRD discrepancies intentionally overridden.
 
 ### **Step 3: Master Data Management (Metadata, Products \+ Bulk Excel, Dealers, Multi-Region Transporters)**
 
