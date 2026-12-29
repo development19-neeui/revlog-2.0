@@ -2,6 +2,7 @@ import {
   IsEmail,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -42,10 +43,8 @@ export class CreateDealerDto {
   @MaxLength(500)
   address!: string;
 
-  @IsString()
-  @MinLength(1)
-  @MaxLength(120)
-  region!: string;
+  @IsUUID()
+  regionId!: string;
 }
 
 export class UpdateDealerDto {
@@ -87,8 +86,6 @@ export class UpdateDealerDto {
   address?: string;
 
   @IsOptional()
-  @IsString()
-  @MinLength(1)
-  @MaxLength(120)
-  region?: string;
+  @IsUUID()
+  regionId?: string;
 }

@@ -19,7 +19,7 @@ interface DealerRow {
   email: string | null;
   phone: string | null;
   address: string;
-  region: string;
+  region_id: string;
   legacy_mongo_id: string | null;
   created_at: string;
   updated_at: string;
@@ -35,7 +35,7 @@ export class DealersService {
   async list(
     brandId: string,
     search?: string,
-    region?: string,
+    regionId?: string,
   ): Promise<DealerRecord[]> {
     const supabase = this.requestSupabase.getClient();
     let query = supabase
@@ -44,16 +44,16 @@ export class DealersService {
       .eq('brand_id', brandId)
       .order('created_at', { ascending: false });
 
-    const trimmedRegion = region?.trim();
-    if (trimmedRegion) {
-      query = query.eq('region', trimmedRegion);
+    const trimmedRegionId = regionId?.trim();
+    if (trimmedRegionId) {
+      query = query.eq('region_id', trimmedRegionId);
     }
 
     const trimmedSearch = search?.trim();
     if (trimmedSearch) {
       const escaped = trimmedSearch.replace(/[%_,]/g, '');
       query = query.or(
-        `dealer_code.ilike.%${escaped}%,name.ilike.%${escaped}%,company_name.ilike.%${escaped}%,region.ilike.%${escaped}%`,
+        `dealer_code.ilike.%${escaped}%,name.ilike.%${escaped}%,company_name.ilike.%${escaped}%`,
       );
     }
 
@@ -62,11 +62,15 @@ export class DealersService {
       throw new BadRequestException(`Failed to fetch dealers: ${error.message}`);
     }
 
-    return (data ?? []).map((row) => this.mapRow(row));
+    return this.enrichRegionLabels(brandId, data ?? []);
   }
 
   async create(brandId: string, dto: CreateDealerDto): Promise<DealerRecord> {
-    const matchedRegion = await this.assertValidActiveRegion(brandId, dto.region);
+    const regionMeta = await this.metadataService.assertActiveMetadataId(
+      brandId,
+      dto.regionId,
+      'REGION',
+    );
     const dealerCode = await this.generateNextDealerCode(brandId);
 
     const supabase = this.requestSupabase.getClient();
@@ -82,7 +86,7 @@ export class DealersService {
         email: dto.email?.trim().toLowerCase() || null,
         phone: dto.phone?.trim() || null,
         address: dto.address.trim(),
-        region: matchedRegion,
+        region_id: regionMeta.id,
       })
       .select('*')
       .single<DealerRow>();
@@ -91,7 +95,7 @@ export class DealersService {
       throw new BadRequestException(`Failed to create dealer: ${error.message}`);
     }
 
-    return this.mapRow(data);
+    return this.mapRow(data, regionMeta.metaValue);
   }
 
   async update(
@@ -124,8 +128,13 @@ export class DealersService {
     if (dto.address !== undefined) {
       updatePayload['address'] = dto.address.trim();
     }
-    if (dto.region !== undefined) {
-      updatePayload['region'] = await this.assertValidActiveRegion(brandId, dto.region);
+    if (dto.regionId !== undefined) {
+      const regionMeta = await this.metadataService.assertActiveMetadataId(
+        brandId,
+        dto.regionId,
+        'REGION',
+      );
+      updatePayload['region_id'] = regionMeta.id;
     }
 
     const supabase = this.requestSupabase.getClient();
@@ -144,7 +153,8 @@ export class DealersService {
       throw new NotFoundException(`Dealer ${id} not found`);
     }
 
-    return this.mapRow(data);
+    const [enriched] = await this.enrichRegionLabels(brandId, [data]);
+    return enriched;
   }
 
   async remove(brandId: string, id: string): Promise<{ deleted: true; id: string }> {
@@ -182,26 +192,18 @@ export class DealersService {
     return data;
   }
 
-  private async assertValidActiveRegion(
+  private async enrichRegionLabels(
     brandId: string,
-    inputRegion: string,
-  ): Promise<string> {
-    const trimmed = inputRegion.trim();
-    const activeRegions = await this.metadataService.getActiveRegions(brandId);
-    const matched = activeRegions.find(
-      (r) => r.toLowerCase() === trimmed.toLowerCase(),
+    rows: DealerRow[],
+  ): Promise<DealerRecord[]> {
+    const regionIds = rows.map((r) => r.region_id);
+    const labelMap = await this.metadataService.getItemsByIds(brandId, regionIds);
+    return rows.map((row) =>
+      this.mapRow(row, labelMap.get(row.region_id)?.metaValue ?? null),
     );
-
-    if (!matched) {
-      throw new BadRequestException(
-        `Region "${trimmed}" is not an active REGION in Custom Metadata. Add it under /admin/metadata first.`,
-      );
-    }
-
-    return matched;
   }
 
-  private mapRow(row: DealerRow): DealerRecord {
+  private mapRow(row: DealerRow, regionLabel: string | null): DealerRecord {
     return {
       id: row.id,
       brandId: row.brand_id,
@@ -213,7 +215,8 @@ export class DealersService {
       email: row.email,
       phone: row.phone,
       address: row.address,
-      region: row.region,
+      regionId: row.region_id,
+      regionLabel,
       legacyMongoId: row.legacy_mongo_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

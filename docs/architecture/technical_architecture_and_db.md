@@ -87,26 +87,61 @@ CREATE TABLE user_brand_memberships (
   UNIQUE (user_id, brand_id)
 );
 
--- Multi-role assignment per brand (e.g., Warehouse + Inspection In-charge)
+-- Multi-role assignment per brand (`GENERAL` locked by default on every approved BUSINESS_USER)
 CREATE TABLE user_roles (
   user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  role_key TEXT NOT NULL, -- INITIATOR, APPROVER, WAREHOUSE_INCHARGE, INSPECTION_INCHARGE, CLOSURE_CNAF, CLOSURE_FOC, CLOSURE_WARRANTY
+  role_key TEXT NOT NULL, -- GENERAL, INITIATOR, APPROVER, WAREHOUSE_INCHARGE, INSPECTION_INCHARGE, CLOSURE_CNAF, CLOSURE_FOC, CLOSURE_WARRANTY
   PRIMARY KEY (user_id, brand_id, role_key)
 );
 ```
 
-### 3.2 Master Data, Custom Metadata & Live DOA
+### 3.2 Master Data, Custom Metadata (UUID Integrity) & Live DOA
 ```sql
+CREATE TABLE metadata_group_settings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  meta_key TEXT NOT NULL CHECK (meta_key IN (
+    'REGION', 'RETURN_TYPE', 'RETURN_REASON', 'RETURN_SUB_REASON',
+    'PRODUCT_TYPE', 'PRODUCT_GROUP', 'PRODUCT_CATEGORY',
+    'PURCHASE_DURATION', 'RETURN_VALUE'
+  )),
+  alias_label TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (brand_id, meta_key)
+);
+
+CREATE TABLE custom_metadata (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  meta_key TEXT NOT NULL CHECK (meta_key IN (
+    'REGION', 'RETURN_TYPE', 'RETURN_REASON', 'RETURN_SUB_REASON',
+    'PRODUCT_TYPE', 'PRODUCT_GROUP', 'PRODUCT_CATEGORY',
+    'PURCHASE_DURATION', 'RETURN_VALUE'
+  )),
+  meta_value TEXT NOT NULL,
+  description TEXT,
+  normalized_value TEXT GENERATED ALWAYS AS (
+    regexp_replace(lower(btrim(meta_value)), '[^a-z0-9]+', '', 'g')
+  ) STORED,
+  parent_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb, -- Stores non-overlapping { min_value, max_value } for RETURN_VALUE
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Canonical unique index: (brand_id, meta_key, COALESCE(parent_id, nil_uuid), normalized_value)
+
+-- LP-08: No unit_price column in products; metadata linked strictly via UUID FKs
 CREATE TABLE products (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   legacy_mongo_id TEXT UNIQUE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   sku TEXT NOT NULL,
   name TEXT NOT NULL,
-  product_type TEXT,
-  category TEXT,
-  unit_price NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_price >= 0),
+  product_type_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  product_group_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  product_category_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   extra_attrs JSONB NOT NULL DEFAULT '{}'::jsonb,
   UNIQUE (brand_id, sku)
 );
@@ -120,9 +155,10 @@ CREATE TABLE dealers (
   company_name TEXT,
   business_type TEXT,
   customer_type TEXT,
-  email TEXT NOT NULL,
+  email TEXT,
   phone TEXT,
-  region TEXT NOT NULL,
+  address TEXT NOT NULL,
+  region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   UNIQUE (brand_id, dealer_code)
 );
 
@@ -131,31 +167,23 @@ CREATE TABLE transporters (
   legacy_mongo_id TEXT UNIQUE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
-  region TEXT NOT NULL,
+  region_ids UUID[] NOT NULL DEFAULT '{}', -- GIN indexed UUIDs referencing custom_metadata(id)
   email TEXT NOT NULL,
   phone TEXT,
   requirements JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 
-CREATE TABLE custom_metadata (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  meta_key TEXT NOT NULL, -- REGION, RETURN_TYPE, RETURN_REASON, RETURN_SUB_REASON, INCHARGE_ROLE
-  meta_value TEXT NOT NULL,
-  parent_id UUID REFERENCES custom_metadata(id) ON DELETE SET NULL,
-  meta JSONB NOT NULL DEFAULT '{}'::jsonb,
-  is_active BOOLEAN NOT NULL DEFAULT true
-);
-
 CREATE TABLE doa_rules (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  region TEXT NOT NULL,
-  return_type TEXT NOT NULL,
-  return_reason TEXT NOT NULL,
-  return_sub_reason TEXT,
+  region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_type_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_reason_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_sub_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_value_slab_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   min_value NUMERIC(12,2) NOT NULL DEFAULT 0,
-  max_value NUMERIC(12,2), -- NULL = unbounded
+  max_value NUMERIC(12,2), -- NULL = unbounded (or resolved from return_value_slab_id)
   approver_sequence UUID[] NOT NULL, -- Ordered app_users.id array (1..n)
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CONSTRAINT chk_value_slab CHECK (max_value IS NULL OR max_value > min_value)
@@ -171,10 +199,12 @@ CREATE TABLE return_tickets (
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   dealer_id UUID NOT NULL REFERENCES dealers(id),
   initiator_id UUID NOT NULL REFERENCES app_users(id),
-  region TEXT NOT NULL,
-  return_type TEXT NOT NULL,
-  return_reason TEXT NOT NULL,
-  return_sub_reason TEXT,
+  region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_type_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_reason_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_sub_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  return_value_slab_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   description TEXT,
   initial_value NUMERIC(12,2) NOT NULL DEFAULT 0,
   final_closed_value NUMERIC(12,2),
@@ -201,7 +231,6 @@ CREATE TABLE return_line_items (
   invoice_number TEXT, -- Nullable for excess items added during Inspection
   invoice_date DATE,
   product_sku TEXT NOT NULL,
-  unit_price_snapshot NUMERIC(12,2) NOT NULL DEFAULT 0, -- Frozen at creation
   is_excess_item BOOLEAN NOT NULL DEFAULT false,
   init_total_qty INT NOT NULL DEFAULT 0 CHECK (init_total_qty >= 0),
   init_ok_qty INT NOT NULL DEFAULT 0 CHECK (init_ok_qty >= 0),

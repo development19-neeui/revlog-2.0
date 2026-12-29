@@ -7,7 +7,7 @@ export type UserType = (typeof USER_TYPES)[number];
 export const MEMBERSHIP_STATUSES = ['PENDING', 'APPROVED', 'REJECTED'] as const;
 export type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
 
-export const ROLE_KEYS = [
+export const STAGE_ROLE_KEYS = [
   'INITIATOR',
   'APPROVER',
   'WAREHOUSE_INCHARGE',
@@ -16,9 +16,14 @@ export const ROLE_KEYS = [
   'CLOSURE_FOC',
   'CLOSURE_WARRANTY',
 ] as const;
+export type StageRoleKey = (typeof STAGE_ROLE_KEYS)[number];
+
+export const ROLE_KEYS = ['GENERAL', ...STAGE_ROLE_KEYS] as const;
 export type RoleKey = (typeof ROLE_KEYS)[number];
+export type UserRole = RoleKey;
 
 export const ROLE_DISPLAY_LABELS: Record<RoleKey, string> = {
+  GENERAL: 'General (Read-Only Tracker)',
   INITIATOR: 'Initiator',
   APPROVER: 'DOA Approver',
   WAREHOUSE_INCHARGE: 'Warehouse In-charge',
@@ -42,6 +47,7 @@ export interface ApiErrorEnvelope {
     statusCode: number;
     message: string | string[];
     code?: string;
+    meta?: Record<string, unknown>;
     timestamp: string;
     path: string;
   };
@@ -142,7 +148,7 @@ export interface BrandBusinessUserRecord {
 }
 
 // ----------------------------------------------------------------------------
-// Step 3: Custom Metadata & Master Data Types
+// Step 3 & Step 3A: Custom Metadata (9 Groups + UUID FKs) & Master Data Types
 // ----------------------------------------------------------------------------
 
 export const METADATA_KEYS = [
@@ -150,7 +156,11 @@ export const METADATA_KEYS = [
   'RETURN_TYPE',
   'RETURN_REASON',
   'RETURN_SUB_REASON',
-  'INCHARGE_ROLE',
+  'PRODUCT_TYPE',
+  'PRODUCT_GROUP',
+  'PRODUCT_CATEGORY',
+  'PURCHASE_DURATION',
+  'RETURN_VALUE',
 ] as const;
 export type MetadataKey = (typeof METADATA_KEYS)[number];
 
@@ -159,30 +169,60 @@ export const METADATA_KEY_LABELS: Record<MetadataKey, string> = {
   RETURN_TYPE: 'Return Types',
   RETURN_REASON: 'Return Reasons',
   RETURN_SUB_REASON: 'Return Sub-Reasons',
-  INCHARGE_ROLE: 'In-charge Labels',
+  PRODUCT_TYPE: 'Product Types',
+  PRODUCT_GROUP: 'Product Groups',
+  PRODUCT_CATEGORY: 'Product Categories',
+  PURCHASE_DURATION: 'Purchase Durations',
+  RETURN_VALUE: 'Return Value Slabs',
 };
+
+export const METADATA_DELETE_CONFLICT_MESSAGE =
+  'There are records found or linked to this metadata so it cannot be deleted';
+
+export interface MetadataGroupSettingDto {
+  metaKey: MetadataKey;
+  defaultLabel: string;
+  aliasLabel: string;
+  isCustomized: boolean;
+  updatedAt: string | null;
+}
+
+export interface ReturnValueSlabMeta {
+  min_value: number;
+  max_value: number | null;
+}
 
 export interface CustomMetadataRecord {
   id: string;
   brandId: string;
   metaKey: MetadataKey;
   metaValue: string;
+  description: string | null;
+  normalizedValue?: string;
   parentId: string | null;
   parentValue?: string | null;
+  parentReasonId?: string | null;
+  parentReasonValue?: string | null;
+  returnTypeId?: string | null;
+  returnTypeValue?: string | null;
   meta: Record<string, unknown>;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
 }
 
-/** LP-08: Intentionally omits any unit_price field. Return value is entered manually. */
+/** LP-08: Intentionally omits any unit_price field. Metadata linked via UUIDs. */
 export interface ProductRecord {
   id: string;
   brandId: string;
   sku: string;
   name: string;
-  productType: string | null;
-  category: string | null;
+  productTypeId: string | null;
+  productTypeLabel: string | null;
+  productGroupId: string | null;
+  productGroupLabel: string | null;
+  productCategoryId: string | null;
+  productCategoryLabel: string | null;
   extraAttrs: Record<string, unknown>;
   legacyMongoId: string | null;
   createdAt: string;
@@ -207,8 +247,9 @@ export interface BulkProductRowPreview {
   rowNumber: number;
   sku: string;
   name: string;
-  productType: string | null;
-  category: string | null;
+  productTypeLabel: string | null;
+  productGroupLabel: string | null;
+  productCategoryLabel: string | null;
   isValid: boolean;
   errors: string[];
 }
@@ -234,17 +275,24 @@ export interface DealerRecord {
   email: string | null;
   phone: string | null;
   address: string;
-  region: string;
+  regionId: string;
+  regionLabel: string | null;
   legacyMongoId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface TransporterRegionSummary {
+  id: string;
+  label: string;
 }
 
 export interface TransporterRecord {
   id: string;
   brandId: string;
   name: string;
-  regions: string[];
+  regionIds: string[];
+  regionLabels: TransporterRegionSummary[];
   email: string;
   phone: string | null;
   requirements: Record<string, unknown>;

@@ -225,8 +225,8 @@ describe('Step 2 — Super Admin Read-Only Mode, ON_HOLD Lockout & Allowlist', (
   });
 });
 
-describe('Step 2 — Brand Admin Multi-Role Assignment & Onboarding Services', () => {
-  it('should require at least 1 role on approval and assign multiple roles simultaneously', async () => {
+describe('Step 2 & Step 3A — Brand Admin Multi-Role Assignment, Locked GENERAL Role & Onboarding', () => {
+  it('should automatically include and lock GENERAL role on approval and role updates', async () => {
     const rpcSpy = jest.fn().mockResolvedValue({ data: {}, error: null });
 
     const supabaseMock = {
@@ -268,9 +268,9 @@ describe('Step 2 — Brand Admin Multi-Role Assignment & Onboarding Services', (
             eq: () => ({
               returns: jest.fn().mockResolvedValue({
                 data: [
+                  { user_id: USER_ID, role_key: 'GENERAL' },
                   { user_id: USER_ID, role_key: 'INITIATOR' },
                   { user_id: USER_ID, role_key: 'WAREHOUSE_INCHARGE' },
-                  { user_id: USER_ID, role_key: 'INSPECTION_INCHARGE' },
                 ],
                 error: null,
               }),
@@ -284,35 +284,34 @@ describe('Step 2 — Brand Admin Multi-Role Assignment & Onboarding Services', (
       getClient: () => supabaseMock,
     } as unknown as RequestSupabaseService);
 
-    // Approving with empty roles must fail with 400 Bad Request
-    await expect(
-      service.decideBusinessUser(BRAND_ID, USER_ID, {
-        status: 'APPROVED',
-        roles: [],
-      }),
-    ).rejects.toThrow(BadRequestException);
-
-    // Approving with multiple roles deduplicates and persists all assigned roles
-    const approvedUser = await service.decideBusinessUser(BRAND_ID, USER_ID, {
+    // 1. Approving with empty stage roles automatically assigns locked ['GENERAL']
+    await service.decideBusinessUser(BRAND_ID, USER_ID, {
       status: 'APPROVED',
-      roles: [
-        'INITIATOR',
-        'WAREHOUSE_INCHARGE',
-        'INSPECTION_INCHARGE',
-        'INITIATOR',
-      ],
+      roles: [],
     });
-
-    expect(rpcSpy).toHaveBeenCalledWith('update_brand_user_access', {
+    expect(rpcSpy).toHaveBeenNthCalledWith(1, 'update_brand_user_access', {
       p_brand_id: BRAND_ID,
       p_target_user_id: USER_ID,
       p_membership_status: 'APPROVED',
-      p_roles: ['INITIATOR', 'WAREHOUSE_INCHARGE', 'INSPECTION_INCHARGE'],
+      p_roles: ['GENERAL'],
+    });
+
+    // 2. Approving or updating with multiple stage roles deduplicates and locks GENERAL first
+    const approvedUser = await service.decideBusinessUser(BRAND_ID, USER_ID, {
+      status: 'APPROVED',
+      roles: ['INITIATOR', 'WAREHOUSE_INCHARGE', 'INITIATOR'],
+    });
+
+    expect(rpcSpy).toHaveBeenNthCalledWith(2, 'update_brand_user_access', {
+      p_brand_id: BRAND_ID,
+      p_target_user_id: USER_ID,
+      p_membership_status: 'APPROVED',
+      p_roles: ['GENERAL', 'INITIATOR', 'WAREHOUSE_INCHARGE'],
     });
     expect(approvedUser.roles).toEqual([
+      'GENERAL',
       'INITIATOR',
       'WAREHOUSE_INCHARGE',
-      'INSPECTION_INCHARGE',
     ]);
   });
 

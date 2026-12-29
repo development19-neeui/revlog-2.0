@@ -21,13 +21,6 @@ import type {
   ProductRecord,
 } from '@revlog/shared-types';
 import type { Response } from 'express';
-
-interface UploadedSpreadsheetFile {
-  buffer: Buffer;
-  originalname?: string;
-  mimetype?: string;
-  size?: number;
-}
 import {
   AllowedUserTypes,
   CurrentTenant,
@@ -39,6 +32,13 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import type { TenantContext } from '../../common/interfaces/authenticated-request.interface';
 import { CreateProductDto, UpdateProductDto } from './dto/products.dto';
 import { ProductsService } from './products.service';
+
+interface UploadedSpreadsheetFile {
+  buffer: Buffer;
+  originalname?: string;
+  mimetype?: string;
+  size?: number;
+}
 
 @Controller('admin/products')
 @UseGuards(SupabaseAuthGuard, ReadOnlySuperAdminGuard, TenantGuard, RolesGuard)
@@ -63,8 +63,13 @@ export class ProductsController {
 
   @Get('template')
   @AllowedUserTypes('BRAND_ADMIN', 'BUSINESS_USER')
-  downloadTemplate(@Res() res: Response): void {
-    const buffer = this.productsService.generateTemplateWorkbook();
+  async downloadTemplate(
+    @CurrentTenant() tenant: TenantContext,
+    @Res() res: Response,
+  ): Promise<void> {
+    const buffer = await this.productsService.generateTemplateWorkbook(
+      tenant.brandId,
+    );
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

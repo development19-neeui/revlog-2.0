@@ -2,13 +2,16 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 /**
- * LP-08: Product pricing (`unit_price`) is intentionally excluded from RevLog 2.0.
- * Global ValidationPipe (`forbidNonWhitelisted: true`) rejects any unknown pricing fields.
+ * LP-08 & Step 3A:
+ * - Zero product pricing (`unit_price` forbidden).
+ * - Product Type, Group, and Category link strictly via `custom_metadata.id` UUIDs.
  */
 export class CreateProductDto {
   @IsString()
@@ -22,14 +25,19 @@ export class CreateProductDto {
   name!: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  productType?: string;
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID()
+  productTypeId?: string | null;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  category?: string;
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID()
+  productGroupId?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID()
+  productCategoryId?: string | null;
 
   @IsOptional()
   @IsObject()
@@ -50,14 +58,19 @@ export class UpdateProductDto {
   name?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  productType?: string;
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID()
+  productTypeId?: string | null;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  category?: string;
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID()
+  productGroupId?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined)
+  @IsUUID()
+  productCategoryId?: string | null;
 
   @IsOptional()
   @IsObject()

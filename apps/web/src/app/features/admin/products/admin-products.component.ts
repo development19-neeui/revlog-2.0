@@ -15,22 +15,28 @@ import {
   ReactiveFormsModule,
   Validators,
 } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import type {
   BulkProductUpsertResponse,
+  CustomMetadataRecord,
+  MetadataGroupSettingDto,
+  MetadataKey,
   ProductRecord,
 } from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 export interface ProductFormModel {
   sku: FormControl<string>;
   name: FormControl<string>;
-  productType: FormControl<string>;
-  category: FormControl<string>;
+  productTypeId: FormControl<string>;
+  productGroupId: FormControl<string>;
+  productCategoryId: FormControl<string>;
 }
 
-/** LP-08: Intentionally omits any unit_price control. */
+/** LP-08 & Step 3A: Zero unit_price control; metadata linked via UUIDs. */
 export function createProductForm(): FormGroup<ProductFormModel> {
   return new FormGroup<ProductFormModel>({
     sku: new FormControl('', {
@@ -41,14 +47,9 @@ export function createProductForm(): FormGroup<ProductFormModel> {
       nonNullable: true,
       validators: [Validators.required, Validators.maxLength(200)],
     }),
-    productType: new FormControl('', {
-      nonNullable: true,
-      validators: [Validators.maxLength(100)],
-    }),
-    category: new FormControl('', {
-      nonNullable: true,
-      validators: [Validators.maxLength(100)],
-    }),
+    productTypeId: new FormControl('', { nonNullable: true }),
+    productGroupId: new FormControl('', { nonNullable: true }),
+    productCategoryId: new FormControl('', { nonNullable: true }),
   });
 }
 
@@ -75,7 +76,7 @@ export function summarizeBulkPreview(
 @Component({
   selector: 'app-admin-products',
   standalone: true,
-  imports: [ReactiveFormsModule, FormsModule, DatePipe],
+  imports: [ReactiveFormsModule, FormsModule, DatePipe, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -83,8 +84,8 @@ export function summarizeBulkPreview(
         <div>
           <h1 class="font-display text-headline-lg text-primary">Products Catalog</h1>
           <p class="mt-1 text-body-md text-secondary">
-            Manage brand SKUs individually or bulk upsert via Excel. Product pricing is
-            intentionally omitted (Return Value is entered manually on tickets).
+            Manage brand SKUs linked to UUID-backed Metadata or bulk upsert via Excel
+            with live dropdown validation. Product pricing is omitted by policy.
           </p>
         </div>
 
@@ -97,7 +98,7 @@ export function summarizeBulkPreview(
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
               download
             </span>
-            <span>Download Template</span>
+            <span>Download Dropdown Template</span>
           </button>
 
           @if (!authService.isReadOnlyBrandView()) {
@@ -137,10 +138,10 @@ export function summarizeBulkPreview(
           </span>
           <input
             type="search"
-            aria-label="Search products by SKU, name, or category"
+            aria-label="Search products by SKU or name"
             [ngModel]="searchQuery()"
             (ngModelChange)="onSearchChange($event)"
-            placeholder="Search SKU, name, type, or category..."
+            placeholder="Search SKU or product name..."
             class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
           />
         </div>
@@ -172,15 +173,16 @@ export function summarizeBulkPreview(
         </div>
       }
 
-      <!-- Products Table (Zero Pricing Columns — LP-08) -->
+      <!-- Products Table (Zero Pricing Columns — LP-08; Metadata Alias Columns — Step 3A) -->
       <div class="rl-table-wrap">
         <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
               <th class="rl-th">SKU</th>
               <th class="rl-th">Product Name</th>
-              <th class="rl-th">Product Type</th>
-              <th class="rl-th">Category</th>
+              <th class="rl-th">{{ groupLabel('PRODUCT_TYPE') }}</th>
+              <th class="rl-th">{{ groupLabel('PRODUCT_GROUP') }}</th>
+              <th class="rl-th">{{ groupLabel('PRODUCT_CATEGORY') }}</th>
               <th class="rl-th">Updated</th>
               @if (!authService.isReadOnlyBrandView()) {
                 <th class="rl-th text-right">Actions</th>
@@ -197,11 +199,14 @@ export function summarizeBulkPreview(
                   {{ product.name }}
                 </td>
                 <td class="rl-td text-body-md text-secondary">
-                  {{ product.productType ?? '—' }}
+                  {{ product.productTypeLabel ?? '—' }}
+                </td>
+                <td class="rl-td text-body-md text-secondary">
+                  {{ product.productGroupLabel ?? '—' }}
                 </td>
                 <td class="rl-td">
-                  @if (product.category) {
-                    <span class="rl-badge-neutral">{{ product.category }}</span>
+                  @if (product.productCategoryLabel) {
+                    <span class="rl-badge-neutral">{{ product.productCategoryLabel }}</span>
                   } @else {
                     <span class="text-muted">—</span>
                   }
@@ -233,7 +238,7 @@ export function summarizeBulkPreview(
             } @empty {
               <tr>
                 <td
-                  [attr.colspan]="authService.isReadOnlyBrandView() ? 5 : 6"
+                  [attr.colspan]="authService.isReadOnlyBrandView() ? 6 : 7"
                   class="px-4 py-12 text-center text-body-md text-muted"
                 >
                   {{
@@ -275,7 +280,7 @@ export function summarizeBulkPreview(
         </div>
       }
 
-      <!-- Single Product Add/Edit Modal -->
+      <!-- Single Product Add/Edit Modal with Searchable Metadata Dropdowns -->
       @if (formModalOpen()) {
         <div
           role="dialog"
@@ -285,11 +290,19 @@ export function summarizeBulkPreview(
           <form
             [formGroup]="productForm"
             (ngSubmit)="onSaveProduct()"
-            class="rl-card w-full max-w-lg space-y-4 shadow-modal sm:p-7"
+            class="rl-card max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto shadow-modal sm:p-7"
           >
-            <h2 class="font-display text-headline-md text-primary">
-              {{ editingProduct() ? 'Edit Product' : 'Add Product' }}
-            </h2>
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="font-display text-headline-md text-primary">
+                {{ editingProduct() ? 'Edit Product' : 'Add Product' }}
+              </h2>
+              <a
+                routerLink="/admin/metadata"
+                class="text-label-sm font-semibold text-accent underline"
+              >
+                Manage Metadata Options
+              </a>
+            </div>
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
@@ -303,37 +316,81 @@ export function summarizeBulkPreview(
                 />
               </div>
               <div>
-                <label for="prodType" class="rl-label">Product Type</label>
+                <label for="prodName" class="rl-label">Product Name *</label>
                 <input
-                  id="prodType"
+                  id="prodName"
                   type="text"
-                  formControlName="productType"
-                  placeholder="e.g., Power Tool"
+                  formControlName="name"
+                  placeholder="e.g., 18V Brushless Drill"
                   class="rl-input mt-1.5"
                 />
               </div>
             </div>
 
+            <!-- Searchable Filter for Metadata Dropdowns -->
             <div>
-              <label for="prodName" class="rl-label">Product Name *</label>
+              <label for="metaOptionFilter" class="block text-label-sm text-muted">
+                Quick-filter metadata dropdown options
+              </label>
               <input
-                id="prodName"
-                type="text"
-                formControlName="name"
-                placeholder="e.g., 18V Brushless Cordless Drill"
-                class="rl-input mt-1.5"
+                id="metaOptionFilter"
+                type="search"
+                [ngModel]="metaSearchFilter()"
+                [ngModelOptions]="{ standalone: true }"
+                (ngModelChange)="metaSearchFilter.set($event)"
+                placeholder="Type to filter Type / Group / Category options..."
+                class="rl-input mt-1 py-2 text-body-sm"
               />
             </div>
 
-            <div>
-              <label for="prodCategory" class="rl-label">Category</label>
-              <input
-                id="prodCategory"
-                type="text"
-                formControlName="category"
-                placeholder="e.g., Drills & Drivers"
-                class="rl-input mt-1.5"
-              />
+            <div class="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label for="prodTypeId" class="rl-label">
+                  {{ groupLabel('PRODUCT_TYPE') }}
+                </label>
+                <select
+                  id="prodTypeId"
+                  formControlName="productTypeId"
+                  class="rl-input mt-1.5"
+                >
+                  <option value="">-- None --</option>
+                  @for (opt of filteredTypes(); track opt.id) {
+                    <option [value]="opt.id">{{ opt.metaValue }}</option>
+                  }
+                </select>
+              </div>
+
+              <div>
+                <label for="prodGroupId" class="rl-label">
+                  {{ groupLabel('PRODUCT_GROUP') }}
+                </label>
+                <select
+                  id="prodGroupId"
+                  formControlName="productGroupId"
+                  class="rl-input mt-1.5"
+                >
+                  <option value="">-- None --</option>
+                  @for (opt of filteredGroups(); track opt.id) {
+                    <option [value]="opt.id">{{ opt.metaValue }}</option>
+                  }
+                </select>
+              </div>
+
+              <div>
+                <label for="prodCatId" class="rl-label">
+                  {{ groupLabel('PRODUCT_CATEGORY') }}
+                </label>
+                <select
+                  id="prodCatId"
+                  formControlName="productCategoryId"
+                  class="rl-input mt-1.5"
+                >
+                  <option value="">-- None --</option>
+                  @for (opt of filteredCategories(); track opt.id) {
+                    <option [value]="opt.id">{{ opt.metaValue }}</option>
+                  }
+                </select>
+              </div>
             </div>
 
             <div class="flex justify-end gap-2.5 pt-2">
@@ -349,7 +406,13 @@ export function summarizeBulkPreview(
                 [disabled]="saving()"
                 class="rl-btn-primary"
               >
-                {{ saving() ? 'Saving...' : editingProduct() ? 'Save Changes' : 'Create Product' }}
+                {{
+                  saving()
+                    ? 'Saving...'
+                    : editingProduct()
+                      ? 'Save Changes'
+                      : 'Create Product'
+                }}
               </button>
             </div>
           </form>
@@ -363,7 +426,7 @@ export function summarizeBulkPreview(
           aria-modal="true"
           class="fixed inset-0 z-50 flex items-center justify-center bg-app/80 p-4 backdrop-blur-sm"
         >
-          <div class="rl-card flex max-h-[90vh] w-full max-w-3xl flex-col gap-4 shadow-modal sm:p-7">
+          <div class="rl-card flex max-h-[90vh] w-full max-w-4xl flex-col gap-4 shadow-modal sm:p-7">
             <div class="flex items-start justify-between gap-3">
               <div>
                 <h2 class="font-display text-headline-md text-primary">
@@ -373,8 +436,9 @@ export function summarizeBulkPreview(
                   Columns: <span class="font-mono">SKU</span>,
                   <span class="font-mono">Name</span>,
                   <span class="font-mono">Product Type</span>,
-                  <span class="font-mono">Category</span>. Existing SKUs update in place;
-                  new SKUs are created.
+                  <span class="font-mono">Product Group</span>,
+                  <span class="font-mono">Product Category</span>. Values must match
+                  active brand Metadata.
                 </p>
               </div>
               <button
@@ -405,7 +469,11 @@ export function summarizeBulkPreview(
                 </button>
                 <button
                   type="button"
-                  [disabled]="!selectedBulkFile() || bulkBusy() || (bulkResult() !== null && !bulkSummary().canCommit)"
+                  [disabled]="
+                    !selectedBulkFile() ||
+                    bulkBusy() ||
+                    (bulkResult() !== null && !bulkSummary().canCommit)
+                  "
                   (click)="runBulkUpload(false)"
                   class="rl-btn-primary px-5 text-label-sm"
                 >
@@ -432,18 +500,15 @@ export function summarizeBulkPreview(
                       <th class="rl-th">Row</th>
                       <th class="rl-th">SKU</th>
                       <th class="rl-th">Name</th>
+                      <th class="rl-th">{{ groupLabel('PRODUCT_TYPE') }}</th>
+                      <th class="rl-th">{{ groupLabel('PRODUCT_GROUP') }}</th>
+                      <th class="rl-th">{{ groupLabel('PRODUCT_CATEGORY') }}</th>
                       <th class="rl-th">Validation</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-border">
                     @for (row of res.rows; track row.rowNumber) {
-                      <tr
-                        [class]="
-                          row.isValid
-                            ? 'bg-surface'
-                            : 'bg-status-danger-bg/50'
-                        "
-                      >
+                      <tr [class]="row.isValid ? 'bg-surface' : 'bg-status-danger-bg/50'">
                         <td class="rl-td font-mono text-mono-sm text-muted">
                           #{{ row.rowNumber }}
                         </td>
@@ -452,6 +517,15 @@ export function summarizeBulkPreview(
                         </td>
                         <td class="rl-td text-body-sm text-primary">
                           {{ row.name || '—' }}
+                        </td>
+                        <td class="rl-td text-body-sm text-secondary">
+                          {{ row.productTypeLabel || '—' }}
+                        </td>
+                        <td class="rl-td text-body-sm text-secondary">
+                          {{ row.productGroupLabel || '—' }}
+                        </td>
+                        <td class="rl-td text-body-sm text-secondary">
+                          {{ row.productCategoryLabel || '—' }}
                         </td>
                         <td class="rl-td">
                           @if (row.isValid) {
@@ -483,6 +557,12 @@ export class AdminProductsComponent implements OnInit {
   private readonly masterDataApi = inject(MasterDataApiService);
 
   readonly products = signal<ProductRecord[]>([]);
+  readonly groupSettings = signal<MetadataGroupSettingDto[]>([]);
+  readonly productTypes = signal<CustomMetadataRecord[]>([]);
+  readonly productGroups = signal<CustomMetadataRecord[]>([]);
+  readonly productCategories = signal<CustomMetadataRecord[]>([]);
+  readonly metaSearchFilter = signal<string>('');
+
   readonly totalCount = signal<number>(0);
   readonly page = signal<number>(1);
   readonly limit = 25;
@@ -508,18 +588,35 @@ export class AdminProductsComponent implements OnInit {
     summarizeBulkPreview(this.bulkResult()),
   );
 
+  readonly filteredTypes = computed<CustomMetadataRecord[]>(() =>
+    this.filterOptions(this.productTypes(), this.productForm.controls.productTypeId.value),
+  );
+  readonly filteredGroups = computed<CustomMetadataRecord[]>(() =>
+    this.filterOptions(this.productGroups(), this.productForm.controls.productGroupId.value),
+  );
+  readonly filteredCategories = computed<CustomMetadataRecord[]>(() =>
+    this.filterOptions(
+      this.productCategories(),
+      this.productForm.controls.productCategoryId.value,
+    ),
+  );
+
   constructor() {
     effect(() => {
       const overrideId = this.authService.selectedBrandOverrideId();
       if (this.authService.isSuperAdmin() && overrideId) {
         this.page.set(1);
-        void this.loadProducts();
+        void this.loadAll();
       }
     });
   }
 
   ngOnInit(): void {
-    void this.loadProducts();
+    void this.loadAll();
+  }
+
+  groupLabel(key: MetadataKey): string {
+    return resolveGroupAlias(this.groupSettings(), key);
   }
 
   onSearchChange(value: string): void {
@@ -533,13 +630,33 @@ export class AdminProductsComponent implements OnInit {
     void this.loadProducts();
   }
 
-  async loadProducts(): Promise<void> {
+  async loadAll(): Promise<void> {
     if (this.authService.isSuperAdmin() && !this.authService.selectedBrandOverrideId()) {
       this.products.set([]);
       this.totalCount.set(0);
       return;
     }
+    await Promise.all([this.loadMetadataOptions(), this.loadProducts()]);
+  }
 
+  async loadMetadataOptions(): Promise<void> {
+    try {
+      const [groups, allActive] = await Promise.all([
+        firstValueFrom(this.masterDataApi.listGroupSettings()),
+        firstValueFrom(this.masterDataApi.listMetadata(undefined, false)),
+      ]);
+      this.groupSettings.set(groups);
+      this.productTypes.set(allActive.filter((m) => m.metaKey === 'PRODUCT_TYPE'));
+      this.productGroups.set(allActive.filter((m) => m.metaKey === 'PRODUCT_GROUP'));
+      this.productCategories.set(
+        allActive.filter((m) => m.metaKey === 'PRODUCT_CATEGORY'),
+      );
+    } catch {
+      // Keep page operable if metadata lookup fails transiently
+    }
+  }
+
+  async loadProducts(): Promise<void> {
     this.loading.set(true);
     this.errorMessage.set(null);
     try {
@@ -557,11 +674,13 @@ export class AdminProductsComponent implements OnInit {
 
   openFormModal(product: ProductRecord | null): void {
     this.editingProduct.set(product);
+    this.metaSearchFilter.set('');
     this.productForm.reset({
       sku: product?.sku ?? '',
       name: product?.name ?? '',
-      productType: product?.productType ?? '',
-      category: product?.category ?? '',
+      productTypeId: product?.productTypeId ?? '',
+      productGroupId: product?.productGroupId ?? '',
+      productCategoryId: product?.productCategoryId ?? '',
     });
     this.formModalOpen.set(true);
   }
@@ -583,27 +702,21 @@ export class AdminProductsComponent implements OnInit {
     const raw = this.productForm.getRawValue();
     const editing = this.editingProduct();
 
+    const payload = {
+      sku: raw.sku.trim(),
+      name: raw.name.trim(),
+      productTypeId: raw.productTypeId || null,
+      productGroupId: raw.productGroupId || null,
+      productCategoryId: raw.productCategoryId || null,
+    };
+
     try {
       if (editing) {
-        await firstValueFrom(
-          this.masterDataApi.updateProduct(editing.id, {
-            sku: raw.sku.trim(),
-            name: raw.name.trim(),
-            productType: raw.productType.trim() || undefined,
-            category: raw.category.trim() || undefined,
-          }),
-        );
-        this.successMessage.set(`Updated product "${raw.sku.trim()}".`);
+        await firstValueFrom(this.masterDataApi.updateProduct(editing.id, payload));
+        this.successMessage.set(`Updated product "${payload.sku}".`);
       } else {
-        await firstValueFrom(
-          this.masterDataApi.createProduct({
-            sku: raw.sku.trim(),
-            name: raw.name.trim(),
-            productType: raw.productType.trim() || undefined,
-            category: raw.category.trim() || undefined,
-          }),
-        );
-        this.successMessage.set(`Created product "${raw.sku.trim()}".`);
+        await firstValueFrom(this.masterDataApi.createProduct(payload));
+        this.successMessage.set(`Created product "${payload.sku}".`);
       }
       this.closeFormModal();
       await this.loadProducts();
@@ -684,6 +797,20 @@ export class AdminProductsComponent implements OnInit {
     } finally {
       this.bulkBusy.set(false);
     }
+  }
+
+  private filterOptions(
+    items: readonly CustomMetadataRecord[],
+    selectedId: string,
+  ): CustomMetadataRecord[] {
+    const q = this.metaSearchFilter().trim().toLowerCase();
+    if (!q) {
+      return [...items];
+    }
+    return items.filter(
+      (item) =>
+        item.id === selectedId || item.metaValue.toLowerCase().includes(q),
+    );
   }
 
   private extractMessage(err: unknown, fallback: string): string {

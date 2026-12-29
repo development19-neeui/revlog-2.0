@@ -18,6 +18,7 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
     let statusCode = HttpStatus.INTERNAL_SERVER_ERROR;
     let message: string | string[] = 'Internal server error';
     let code: string | undefined;
+    let meta: Record<string, unknown> | undefined;
 
     if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
@@ -33,6 +34,9 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
         if (typeof record['error'] === 'string') {
           code = record['error'];
         }
+        if (typeof record['meta'] === 'object' && record['meta'] !== null) {
+          meta = record['meta'] as Record<string, unknown>;
+        }
       }
     }
 
@@ -42,6 +46,7 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
         statusCode,
         message,
         ...(code ? { code } : {}),
+        ...(meta ? { meta } : {}),
         timestamp: new Date().toISOString(),
         path: request.url,
       },

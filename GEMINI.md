@@ -19,11 +19,15 @@ Always consult these files before designing or modifying code:
 2. **Strict Multi-Tenancy & RLS:** Never use `SUPABASE_SERVICE_ROLE_KEY` in user-facing NestJS routes (LP-01). Always forward the caller's Supabase JWT (`Authorization: Bearer <JWT>`) so PostgreSQL RLS enforces `brand_id` isolation. Reserve `service_role` strictly for `pg_cron` internal escalation endpoints.
 3. **Strict Google Sign-In Only:** All user types (`SUPER_ADMIN`, `BRAND_ADMIN`, `BUSINESS_USER`, `TRANSPORTER`) authenticate exclusively via Google OAuth—no username/password or email OTP fallback (LP-04).
 4. **Super Admin Governance & Read-Only Brand Inspection:** Super Admin emails are maintained in a dynamic DB-backed `super_admin_allowlist` (seeded from `SUPER_ADMIN_EMAILS`). Super Admins can Approve, Reject, or place Brands `ON_HOLD` at any time, manage the Super Admin allowlist, and switch into any Brand in strict **Read-Only** mode (all operational writes `POST`/`PUT`/`PATCH`/`DELETE` blocked with `403 Forbidden`).
-5. **User & Transporter Brand/Region Binding:**
+5. **User & Transporter Brand/Region Binding & Default `GENERAL` Role:**
    * `BRAND_ADMIN` and `BUSINESS_USER` belong to **1 brand only** (enforced at DB level; no Brand Switcher).
-   * External `TRANSPORTER` users can belong to **multiple brands**, serve **multiple regions** (`regions TEXT[]`), and view a unified pickup queue across their brands exclusively via `v_transporter_tickets` (`/api/v1/tracker/transporter/*`) with zero internal fields exposed (LP-02, LP-03).
+   * Hardcoded Business User roles include `GENERAL` (Read-Only access to RevLog Tracker), which is assigned and locked by default on every approved `BUSINESS_USER`; additional stage roles (`INITIATOR`, `APPROVER`, `WAREHOUSE_INCHARGE`, `INSPECTION_INCHARGE`, `CLOSURE_CNAF`, `CLOSURE_FOC`, `CLOSURE_WARRANTY`) grant stage write permissions.
+   * External `TRANSPORTER` users can belong to **multiple brands**, serve **multiple regions** (`region_ids UUID[]` referencing `custom_metadata.id`), and view a unified pickup queue across their brands exclusively via `v_transporter_tickets` (`/api/v1/tracker/transporter/*`) with zero internal fields exposed (LP-02, LP-03).
    * If a Dealer's region has zero mapped Transporters, block assignment and prompt the admin to add that region to a Transporter in Admin Console first (LP-10).
-6. **No Product Pricing in Schema:** Omit `unit_price` from `products` and `unit_price_snapshot` from `return_line_items`. Initiators enter Return Value (`initial_value`) manually (LP-08).
+6. **No Product Pricing & UUID Metadata Referential Integrity:**
+   * Omit `unit_price` from `products` and `unit_price_snapshot` from `return_line_items`. Initiators enter Return Value (`initial_value`) manually (LP-08).
+   * `custom_metadata` supports **9 brand-scoped keys** (with customizable group display aliases in `metadata_group_settings`): `REGION`, `RETURN_TYPE`, `RETURN_REASON`, `RETURN_SUB_REASON`, `PRODUCT_TYPE`, `PRODUCT_GROUP`, `PRODUCT_CATEGORY`, `PURCHASE_DURATION`, and `RETURN_VALUE` (storing non-overlapping `min_value` / `max_value` in `meta` JSONB).
+   * All metadata links across `products`, `dealers`, `transporters`, `doa_rules`, and `return_tickets` **MUST** reference `custom_metadata.id` UUIDs (`ON DELETE RESTRICT`) with strict `409 Conflict` delete protection whenever linked records exist.
 7. **Workflow, DOA & Configurable TAT:**
    * Approver Rejection (Stage 2) and Closure Rejection (Stage 6) are terminal (`REJECTED`); any mutation on `CLOSED` or `REJECTED` tickets must return `409 Conflict`.
    * Return Sub-reason is optional (`NULL` matches reasons without sub-reasons in live DOA rules).
@@ -37,6 +41,7 @@ Build strictly one step at a time, closing the mapped loopholes in `@docs/archit
 * **Step 2:** Brand self-onboarding, Super Admin Approve/Reject/Hold + Allowlist + Read-Only Brand Switcher, Business User onboarding & multi-role approval.
 * **Step 2A:** Stitch MCP Design System extraction (`@docs/design/DESIGN_SYSTEM.md`), orchestration sync, `theme.css` + shared UI primitives alignment, and Step 1–2 visual polish (zero functional changes).
 * **Step 3:** Hierarchical Metadata CRUD, Products CRUD + Excel bulk upsert (no pricing), Dealers CRUD (auto-code + address), Multi-Region Transporters CRUD. *(Fixes: LP-08 schema)*
+* **Step 3A:** Metadata architecture upgrade (9 groups, group aliases, descriptions, canonical duplicate blocking, `RETURN_VALUE` slabs, `409` delete protection), UUID referential integrity across Master Data, `exceljs` dropdown templates, and locked default `GENERAL` read-only Business User role.
 * **Step 4:** Live DOA Matrix CRUD (slab-overlap prevention, optional sub-reason) + `DoaService` sequential evaluator & unit tests + Stage TAT & Escalation Settings. *(Fixes: LP-05, LP-06)*
 * **Step 5:** iPad-first Return Creation Wizard, manual Return Value, Excel bulk item validation, `browser-image-compression`, signed Storage uploads (<=5MB, max 5/stage), Direct-to-Warehouse bypass. *(Fixes: LP-07, LP-08, LP-09)*
 * **Step 6:** Minimal Operational Dashboard (KPI counts, search, Date/Value/Stage/In-charge/TAT filters), Ticket Detail & Activity Log timeline.

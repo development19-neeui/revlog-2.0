@@ -1,11 +1,10 @@
+import { ROLE_KEYS, type RoleKey } from '@revlog/shared-types';
 import {
   ArrayMaxSize,
-  ArrayMinSize,
   IsArray,
   IsIn,
   IsOptional,
 } from 'class-validator';
-import { ROLE_KEYS, type RoleKey } from '@revlog/shared-types';
 
 export const BUSINESS_USER_DECISION_STATUSES = ['APPROVED', 'REJECTED'] as const;
 export type BusinessUserDecisionStatus =
@@ -24,7 +23,6 @@ export class DecideBusinessUserDto {
 
 export class UpdateBusinessUserRolesDto {
   @IsArray()
-  @ArrayMinSize(1)
   @ArrayMaxSize(ROLE_KEYS.length)
   @IsIn(ROLE_KEYS, { each: true })
   roles!: RoleKey[];

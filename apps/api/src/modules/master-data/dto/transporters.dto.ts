@@ -5,6 +5,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -17,8 +18,8 @@ export class CreateTransporterDto {
 
   @IsArray()
   @ArrayMinSize(1)
-  @IsString({ each: true })
-  regions!: string[];
+  @IsUUID(undefined, { each: true })
+  regionIds!: string[];
 
   @IsEmail()
   @MaxLength(160)
@@ -44,8 +45,8 @@ export class UpdateTransporterDto {
   @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
-  @IsString({ each: true })
-  regions?: string[];
+  @IsUUID(undefined, { each: true })
+  regionIds?: string[];
 
   @IsOptional()
   @IsEmail()

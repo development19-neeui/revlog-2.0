@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   effect,
   inject,
   OnInit,
@@ -14,10 +15,15 @@ import {
   Validators,
 } from '@angular/forms';
 import { RouterLink } from '@angular/router';
-import type { DealerRecord } from '@revlog/shared-types';
+import type {
+  CustomMetadataRecord,
+  DealerRecord,
+  MetadataGroupSettingDto,
+} from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 @Component({
   selector: 'app-admin-dealers',
@@ -32,7 +38,7 @@ import { MasterDataApiService } from '../../../core/services/master-data-api.ser
           <p class="mt-1 text-body-md text-secondary">
             Manage authorized Dealers with server-generated Dealer Codes
             (<span class="font-mono">DLR-XXXX</span>), mandatory pickup addresses, and
-            brand-scoped Regions.
+            UUID-linked {{ regionAlias() }}.
           </p>
         </div>
 
@@ -72,13 +78,13 @@ import { MasterDataApiService } from '../../../core/services/master-data-api.ser
 
           <select
             aria-label="Filter dealers by region"
-            [ngModel]="regionFilter()"
+            [ngModel]="regionFilterId()"
             (ngModelChange)="onRegionFilterChange($event)"
             class="min-h-touch rounded-full border border-border bg-surface px-4 py-2 text-label-sm font-semibold text-primary focus:border-accent focus:outline-none"
           >
-            <option value="">All Regions</option>
-            @for (r of activeRegions(); track r) {
-              <option [value]="r">{{ r }}</option>
+            <option value="">All {{ regionAlias() }}</option>
+            @for (r of activeRegions(); track r.id) {
+              <option [value]="r.id">{{ r.metaValue }}</option>
             }
           </select>
         </div>
@@ -117,7 +123,7 @@ import { MasterDataApiService } from '../../../core/services/master-data-api.ser
             <tr>
               <th class="rl-th">Dealer Code</th>
               <th class="rl-th">Dealer & Company</th>
-              <th class="rl-th">Region</th>
+              <th class="rl-th">{{ regionAlias() }}</th>
               <th class="rl-th">Pickup Address</th>
               <th class="rl-th">Contact</th>
               @if (!authService.isReadOnlyBrandView()) {
@@ -151,7 +157,9 @@ import { MasterDataApiService } from '../../../core/services/master-data-api.ser
                   }
                 </td>
                 <td class="rl-td">
-                  <span class="rl-badge-neutral">{{ dealer.region }}</span>
+                  <span class="rl-badge-neutral">
+                    {{ dealer.regionLabel ?? '—' }}
+                  </span>
                 </td>
                 <td class="rl-td max-w-xs text-body-sm text-secondary">
                   {{ dealer.address }}
@@ -224,9 +232,9 @@ import { MasterDataApiService } from '../../../core/services/master-data-api.ser
 
             @if (activeRegions().length === 0) {
               <div class="rounded-lg border border-status-warn bg-status-warn-bg p-3.5 text-body-sm text-status-warn-fg">
-                No active Regions configured yet.
+                No active {{ regionAlias() }} configured yet.
                 <a routerLink="/admin/metadata" class="ml-1 underline">
-                  Add Regions in Custom Metadata first
+                  Add {{ regionAlias() }} in Custom Metadata first
                 </a>
                 before creating Dealers.
               </div>
@@ -245,11 +253,15 @@ import { MasterDataApiService } from '../../../core/services/master-data-api.ser
               </div>
 
               <div>
-                <label for="dlrRegion" class="rl-label">Region *</label>
-                <select id="dlrRegion" formControlName="region" class="rl-input mt-1.5">
-                  <option value="">-- Select Active Region --</option>
-                  @for (r of activeRegions(); track r) {
-                    <option [value]="r">{{ r }}</option>
+                <label for="dlrRegionId" class="rl-label">{{ regionAlias() }} *</label>
+                <select
+                  id="dlrRegionId"
+                  formControlName="regionId"
+                  class="rl-input mt-1.5"
+                >
+                  <option value="">-- Select Active {{ regionAlias() }} --</option>
+                  @for (r of activeRegions(); track r.id) {
+                    <option [value]="r.id">{{ r.metaValue }}</option>
                   }
                 </select>
               </div>
@@ -349,9 +361,10 @@ export class AdminDealersComponent implements OnInit {
   private readonly masterDataApi = inject(MasterDataApiService);
 
   readonly dealers = signal<DealerRecord[]>([]);
-  readonly activeRegions = signal<string[]>([]);
+  readonly groupSettings = signal<MetadataGroupSettingDto[]>([]);
+  readonly activeRegions = signal<CustomMetadataRecord[]>([]);
   readonly searchQuery = signal<string>('');
-  readonly regionFilter = signal<string>('');
+  readonly regionFilterId = signal<string>('');
   readonly loading = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
   readonly errorMessage = signal<string | null>(null);
@@ -359,6 +372,10 @@ export class AdminDealersComponent implements OnInit {
 
   readonly formModalOpen = signal<boolean>(false);
   readonly editingDealer = signal<DealerRecord | null>(null);
+
+  readonly regionAlias = computed<string>(() =>
+    resolveGroupAlias(this.groupSettings(), 'REGION'),
+  );
 
   readonly dealerForm = new FormGroup({
     name: new FormControl('', {
@@ -374,7 +391,7 @@ export class AdminDealersComponent implements OnInit {
       nonNullable: true,
       validators: [Validators.required, Validators.minLength(5), Validators.maxLength(500)],
     }),
-    region: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+    regionId: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
   });
 
   constructor() {
@@ -396,7 +413,7 @@ export class AdminDealersComponent implements OnInit {
   }
 
   onRegionFilterChange(value: string): void {
-    this.regionFilter.set(value);
+    this.regionFilterId.set(value);
     void this.loadDealers();
   }
 
@@ -407,15 +424,17 @@ export class AdminDealersComponent implements OnInit {
       return;
     }
 
-    await Promise.all([this.loadRegions(), this.loadDealers()]);
+    await Promise.all([this.loadRegionsAndAliases(), this.loadDealers()]);
   }
 
-  async loadRegions(): Promise<void> {
+  async loadRegionsAndAliases(): Promise<void> {
     try {
-      const rows = await firstValueFrom(
-        this.masterDataApi.listMetadata('REGION', false),
-      );
-      this.activeRegions.set(rows.map((r) => r.metaValue));
+      const [groups, rows] = await Promise.all([
+        firstValueFrom(this.masterDataApi.listGroupSettings()),
+        firstValueFrom(this.masterDataApi.listMetadata('REGION', false)),
+      ]);
+      this.groupSettings.set(groups);
+      this.activeRegions.set(rows);
     } catch {
       this.activeRegions.set([]);
     }
@@ -426,7 +445,7 @@ export class AdminDealersComponent implements OnInit {
     this.errorMessage.set(null);
     try {
       const rows = await firstValueFrom(
-        this.masterDataApi.listDealers(this.searchQuery(), this.regionFilter()),
+        this.masterDataApi.listDealers(this.searchQuery(), this.regionFilterId()),
       );
       this.dealers.set(rows);
     } catch (err) {
@@ -446,7 +465,7 @@ export class AdminDealersComponent implements OnInit {
       email: dealer?.email ?? '',
       phone: dealer?.phone ?? '',
       address: dealer?.address ?? '',
-      region: dealer?.region ?? '',
+      regionId: dealer?.regionId ?? '',
     });
     this.formModalOpen.set(true);
   }
@@ -476,7 +495,7 @@ export class AdminDealersComponent implements OnInit {
       email: raw.email.trim() || undefined,
       phone: raw.phone.trim() || undefined,
       address: raw.address.trim(),
-      region: raw.region,
+      regionId: raw.regionId,
     };
 
     try {
