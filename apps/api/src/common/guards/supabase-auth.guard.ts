@@ -40,6 +40,7 @@ interface BrandJoinRow {
   id: string;
   name: string;
   status: BrandStatus;
+  status_remarks?: string | null;
 }
 
 interface MembershipRow {
@@ -115,9 +116,18 @@ export class SupabaseAuthGuard implements CanActivate {
       .ilike('email', normalizedEmail)
       .limit(1);
 
-    const isSuperAdmin =
-      this.bootstrapSuperAdmins.has(normalizedEmail) ||
-      Boolean(allowlistRows && allowlistRows.length > 0);
+    let isSuperAdmin = Boolean(allowlistRows && allowlistRows.length > 0);
+
+    // Fallback initial claim if super_admin_allowlist has not been seeded yet
+    if (!isSuperAdmin && this.bootstrapSuperAdmins.has(normalizedEmail) && typeof supabase.rpc === 'function') {
+      const { data: seededRow, error: seedErr } = await supabase.rpc(
+        'ensure_super_admin_profile',
+        { p_allow_initial_seed: true },
+      );
+      if (!seedErr && seededRow) {
+        isSuperAdmin = true;
+      }
+    }
 
     let appUserRow: AppUserRow | null = null;
     const { data: linkedUser } = await supabase
@@ -141,6 +151,15 @@ export class SupabaseAuthGuard implements CanActivate {
       appUserRow = emailMatchedUser ?? null;
     }
 
+    if (isSuperAdmin && !appUserRow && typeof supabase.rpc === 'function') {
+      const { data: ensuredProfile } = await supabase
+        .rpc('ensure_super_admin_profile', { p_allow_initial_seed: false })
+        .maybeSingle<AppUserRow>();
+      if (ensuredProfile) {
+        appUserRow = ensuredProfile;
+      }
+    }
+
     const appUser: AppUserProfile | null = appUserRow
       ? {
           id: appUserRow.id,
@@ -155,11 +174,11 @@ export class SupabaseAuthGuard implements CanActivate {
       : null;
 
     let memberships: UserBrandMembershipSummary[] = [];
-    if (appUser) {
+    if (appUser && !isSuperAdmin) {
       const [{ data: membershipRows }, { data: roleRows }] = await Promise.all([
         supabase
           .from('user_brand_memberships')
-          .select('id, brand_id, status, brands(id, name, status)')
+          .select('id, brand_id, status, brands(id, name, status, status_remarks)')
           .eq('user_id', appUser.id)
           .returns<MembershipRow[]>(),
         supabase
@@ -183,6 +202,7 @@ export class SupabaseAuthGuard implements CanActivate {
           brandId: row.brand_id,
           brandName: brandObj?.name ?? 'Unknown Brand',
           brandStatus: brandObj?.status ?? 'PENDING',
+          brandStatusRemarks: brandObj?.status_remarks ?? null,
           membershipStatus: row.status,
           roles: rolesByBrand.get(row.brand_id) ?? [],
         };
@@ -196,12 +216,22 @@ export class SupabaseAuthGuard implements CanActivate {
         : null;
 
     let activeBrandId: string | null = null;
+    let activeBrandName: string | null = null;
     let activeRoles: RoleKey[] = [];
     let isReadOnlyBrandView = false;
 
     if (isSuperAdmin) {
-      activeBrandId = requestedBrandId;
-      isReadOnlyBrandView = Boolean(activeBrandId);
+      if (requestedBrandId) {
+        activeBrandId = requestedBrandId;
+        isReadOnlyBrandView = true;
+
+        const { data: inspectedBrand } = await supabase
+          .from('brands')
+          .select('id, name')
+          .eq('id', requestedBrandId)
+          .maybeSingle<{ id: string; name: string }>();
+        activeBrandName = inspectedBrand?.name ?? null;
+      }
     } else {
       const activeMemberships = memberships.filter(
         (m) => m.membershipStatus === 'APPROVED' && m.brandStatus === 'APPROVED',
@@ -211,6 +241,7 @@ export class SupabaseAuthGuard implements CanActivate {
         : activeMemberships[0];
 
       activeBrandId = selected?.brandId ?? null;
+      activeBrandName = selected?.brandName ?? null;
       activeRoles = selected?.roles ?? [];
     }
 
@@ -222,6 +253,7 @@ export class SupabaseAuthGuard implements CanActivate {
       appUser,
       memberships,
       activeBrandId,
+      activeBrandName,
       activeRoles,
       isReadOnlyBrandView,
     };

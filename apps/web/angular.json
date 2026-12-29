@@ -31,7 +31,8 @@
               }
             ],
             "styles": ["src/styles/theme.css", "src/styles.css"],
-            "scripts": []
+            "scripts": [],
+            "allowedCommonJsDependencies": ["@revlog/shared-types"]
           },
           "configurations": {
             "production": {

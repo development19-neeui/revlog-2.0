@@ -68,6 +68,7 @@ function buildBaseAuthContext(
       },
     ],
     activeBrandId: BRAND_A,
+    activeBrandName: 'Bansa Tools',
     activeRoles: ['INITIATOR'],
     isReadOnlyBrandView: false,
     ...overrides,
@@ -147,6 +148,17 @@ describe('SupabaseAuthGuard', () => {
               eq: () => ({
                 returns: jest.fn().mockResolvedValue({
                   data: options.roles ?? [],
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === 'brands') {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: jest.fn().mockResolvedValue({
+                  data: { id: BRAND_A, name: 'Bansa Tools' },
                 }),
               }),
             }),

@@ -1,10 +1,30 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type { AuthMeResponse } from '@revlog/shared-types';
+import type {
+  AuthMeResponse,
+  BrandStatus,
+  UserBrandMembershipSummary,
+} from '@revlog/shared-types';
 import type { Session } from '@supabase/supabase-js';
 import { firstValueFrom } from 'rxjs';
 import { ApiService } from './api.service';
 import { SupabaseClientService } from './supabase-client.service';
+
+export type BlockingAccountState =
+  | 'NEEDS_ONBOARDING'
+  | 'BRAND_PENDING'
+  | 'BRAND_ON_HOLD'
+  | 'BRAND_REJECTED'
+  | 'MEMBERSHIP_PENDING'
+  | 'MEMBERSHIP_REJECTED';
+
+export interface SelectedBrandOverride {
+  id: string;
+  name: string;
+  status?: BrandStatus;
+}
+
+const SA_BRAND_STORAGE_KEY = 'revlog-sa-brand-override';
 
 @Injectable({
   providedIn: 'root',
@@ -18,7 +38,9 @@ export class AuthService {
   private readonly meSignal = signal<AuthMeResponse | null>(null);
   private readonly loadingSignal = signal<boolean>(true);
   private readonly errorSignal = signal<string | null>(null);
-  private readonly superAdminBrandOverrideSignal = signal<string | null>(null);
+  private readonly selectedBrandSignal = signal<SelectedBrandOverride | null>(
+    this.readStoredBrandOverride(),
+  );
 
   private initPromise: Promise<void> | null = null;
 
@@ -26,17 +48,76 @@ export class AuthService {
   readonly me = this.meSignal.asReadonly();
   readonly isLoading = this.loadingSignal.asReadonly();
   readonly error = this.errorSignal.asReadonly();
-  readonly selectedBrandOverrideId = this.superAdminBrandOverrideSignal.asReadonly();
+  readonly selectedBrandOverride = this.selectedBrandSignal.asReadonly();
+
+  readonly selectedBrandOverrideId = computed<string | null>(
+    () => this.selectedBrandSignal()?.id ?? null,
+  );
 
   readonly isAuthenticated = computed<boolean>(() => Boolean(this.sessionSignal()));
   readonly isSuperAdmin = computed<boolean>(() => Boolean(this.meSignal()?.isSuperAdmin));
+
   readonly isReadOnlyBrandView = computed<boolean>(() => {
     const profile = this.meSignal();
     return Boolean(
       profile?.isSuperAdmin &&
-        (profile.isReadOnlyBrandView || this.superAdminBrandOverrideSignal() !== null),
+        (profile.isReadOnlyBrandView || this.selectedBrandSignal() !== null),
     );
   });
+
+  readonly inspectedBrandName = computed<string>(() => {
+    const override = this.selectedBrandSignal();
+    if (override?.name) {
+      return override.name;
+    }
+    return this.meSignal()?.activeBrandName ?? 'Selected Brand';
+  });
+
+  readonly primaryMembership = computed<UserBrandMembershipSummary | null>(
+    () => this.meSignal()?.memberships?.[0] ?? null,
+  );
+
+  readonly blockingAccountState = computed<BlockingAccountState | null>(() => {
+    const profile = this.meSignal();
+    if (!profile || profile.isSuperAdmin) {
+      return null;
+    }
+
+    if (profile.needsOnboarding || !profile.appUser) {
+      return 'NEEDS_ONBOARDING';
+    }
+
+    if (profile.appUser.userType === 'TRANSPORTER') {
+      const hasActive = profile.memberships.some(
+        (m) => m.membershipStatus === 'APPROVED' && m.brandStatus === 'APPROVED',
+      );
+      return hasActive ? null : 'MEMBERSHIP_PENDING';
+    }
+
+    const membership = profile.memberships[0];
+    if (!membership) {
+      return 'NEEDS_ONBOARDING';
+    }
+
+    if (membership.brandStatus === 'ON_HOLD') {
+      return 'BRAND_ON_HOLD';
+    }
+    if (membership.brandStatus === 'PENDING') {
+      return 'BRAND_PENDING';
+    }
+    if (membership.brandStatus === 'REJECTED') {
+      return 'BRAND_REJECTED';
+    }
+    if (membership.membershipStatus === 'PENDING') {
+      return 'MEMBERSHIP_PENDING';
+    }
+    if (membership.membershipStatus === 'REJECTED') {
+      return 'MEMBERSHIP_REJECTED';
+    }
+
+    return null;
+  });
+
   readonly displayName = computed<string>(() => {
     const profile = this.meSignal();
     if (profile?.appUser?.fullName) {
@@ -92,8 +173,10 @@ export class AuthService {
     }
   }
 
-  async setSuperAdminBrandView(brandId: string | null): Promise<void> {
-    this.superAdminBrandOverrideSignal.set(brandId);
+  async setSuperAdminBrandView(brand: SelectedBrandOverride | null): Promise<void> {
+    this.selectedBrandSignal.set(brand);
+    this.persistBrandOverride(brand);
+
     if (this.sessionSignal()) {
       await this.refreshProfile();
     }
@@ -103,14 +186,26 @@ export class AuthService {
     await this.supabaseClient.signOut();
     this.sessionSignal.set(null);
     this.meSignal.set(null);
-    this.superAdminBrandOverrideSignal.set(null);
+    this.selectedBrandSignal.set(null);
+    this.persistBrandOverride(null);
     await this.router.navigateByUrl('/login');
   }
 
   resolveDefaultLandingRoute(): string {
+    const blockState = this.blockingAccountState();
+    if (blockState === 'NEEDS_ONBOARDING') {
+      return '/onboarding';
+    }
+    if (blockState !== null) {
+      return '/account-status';
+    }
+
     const profile = this.meSignal();
-    if (profile?.isSuperAdmin || profile?.appUser?.userType === 'BRAND_ADMIN') {
-      return '/admin';
+    if (profile?.isSuperAdmin) {
+      return this.selectedBrandSignal() ? '/admin/users' : '/admin/super';
+    }
+    if (profile?.appUser?.userType === 'BRAND_ADMIN') {
+      return '/admin/users';
     }
     return '/tracker';
   }
@@ -131,10 +226,44 @@ export class AuthService {
           void this.refreshProfile();
         } else {
           this.meSignal.set(null);
+          this.selectedBrandSignal.set(null);
+          this.persistBrandOverride(null);
         }
       });
     } finally {
       this.loadingSignal.set(false);
+    }
+  }
+
+  private readStoredBrandOverride(): SelectedBrandOverride | null {
+    try {
+      const raw = globalThis.sessionStorage?.getItem(SA_BRAND_STORAGE_KEY);
+      if (!raw) {
+        return null;
+      }
+      const parsed = JSON.parse(raw) as Partial<SelectedBrandOverride>;
+      if (typeof parsed.id === 'string' && typeof parsed.name === 'string') {
+        return {
+          id: parsed.id,
+          name: parsed.name,
+          status: parsed.status,
+        };
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return null;
+  }
+
+  private persistBrandOverride(brand: SelectedBrandOverride | null): void {
+    try {
+      if (!brand) {
+        globalThis.sessionStorage?.removeItem(SA_BRAND_STORAGE_KEY);
+      } else {
+        globalThis.sessionStorage?.setItem(SA_BRAND_STORAGE_KEY, JSON.stringify(brand));
+      }
+    } catch {
+      // Ignore storage write errors
     }
   }
 }

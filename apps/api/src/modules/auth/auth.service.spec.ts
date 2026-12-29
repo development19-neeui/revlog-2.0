@@ -18,6 +18,7 @@ describe('AuthService & TransformResponseInterceptor', () => {
       appUser: null,
       memberships: [],
       activeBrandId: null,
+      activeBrandName: null,
       activeRoles: [],
       isReadOnlyBrandView: false,
     });
@@ -36,6 +37,7 @@ describe('AuthService & TransformResponseInterceptor', () => {
       appUser: null,
       memberships: [],
       activeBrandId: null,
+      activeBrandName: null,
       activeRoles: [],
       isReadOnlyBrandView: false,
     });

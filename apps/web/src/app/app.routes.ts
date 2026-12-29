@@ -1,5 +1,10 @@
 import { Routes } from '@angular/router';
-import { adminSurfaceGuard, authGuard } from './core/guards/auth.guard';
+import {
+  accountStatusGuard,
+  adminSurfaceGuard,
+  authGuard,
+  onboardingGuard,
+} from './core/guards/auth.guard';
 
 export const appRoutes: Routes = [
   {
@@ -12,6 +17,22 @@ export const appRoutes: Routes = [
     loadComponent: () =>
       import('./features/auth/auth-callback.component').then(
         (m) => m.AuthCallbackComponent,
+      ),
+  },
+  {
+    path: 'onboarding',
+    canActivate: [onboardingGuard],
+    loadComponent: () =>
+      import('./features/onboarding/onboarding.component').then(
+        (m) => m.OnboardingComponent,
+      ),
+  },
+  {
+    path: 'account-status',
+    canActivate: [accountStatusGuard],
+    loadComponent: () =>
+      import('./features/onboarding/account-status.component').then(
+        (m) => m.AccountStatusComponent,
       ),
   },
   {
