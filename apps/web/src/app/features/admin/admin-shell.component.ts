@@ -20,17 +20,22 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
       @if (authService.isReadOnlyBrandView()) {
         <div
           role="status"
-          class="border-b border-border bg-status-warn-bg px-4 py-2 text-xs font-semibold text-status-warn"
+          class="border-b border-border bg-status-warn-bg px-4 py-2 text-label-sm font-semibold text-status-warn-fg"
         >
-          <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
-            <span>
-              Viewing {{ authService.inspectedBrandName() }} — Read-Only Mode (All
-              create, edit, and delete actions are disabled)
+          <div class="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-2">
+              <span class="material-symbols-outlined text-[18px] text-status-warn" aria-hidden="true">
+                visibility
+              </span>
+              <span>
+                Viewing {{ authService.inspectedBrandName() }} — Read-Only Mode (All
+                create, edit, and delete actions are disabled)
+              </span>
             </span>
             <button
               type="button"
               (click)="exitReadOnlyMode()"
-              class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-3 py-1 text-xs font-semibold text-primary hover:bg-elevated"
+              class="rl-btn-secondary px-3.5 py-1 text-label-sm font-semibold"
             >
               Exit Read-Only View
             </button>
@@ -38,45 +43,51 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
         </div>
       }
 
-      <header class="border-b border-border bg-surface px-4 py-3 sm:px-6">
-        <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
-          <div class="flex items-center gap-4">
+      <header class="sticky top-0 z-30 border-b border-border bg-surface/95 px-4 py-3 backdrop-blur sm:px-6">
+        <div class="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3.5">
             <div
-              class="flex h-10 w-10 items-center justify-center rounded-md bg-brand font-bold text-brand-contrast"
+              class="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-accent-contrast"
             >
-              RL
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">
+                package_2
+              </span>
             </div>
             <div>
-              <div class="flex items-center gap-2">
-                <span class="text-base font-bold text-primary">RevLog Admin Console</span>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-display text-title-md font-bold tracking-tight text-primary">
+                  RevLog 2.0
+                </span>
                 @if (authService.isSuperAdmin()) {
-                  <span
-                    class="rounded-md bg-status-info-bg px-2 py-0.5 text-xs font-semibold text-status-info"
-                  >
-                    SUPER ADMIN
+                  <span class="rl-badge-info">
+                    <span class="h-1.5 w-1.5 rounded-full bg-status-info"></span>
+                    <span>SUPER ADMIN</span>
                   </span>
                 } @else if (authService.primaryMembership(); as mem) {
-                  <span
-                    class="rounded-md bg-elevated px-2 py-0.5 text-xs font-semibold text-secondary"
-                  >
+                  <span class="rl-badge-neutral">
                     {{ mem.brandName }}
                   </span>
                 }
               </div>
-              <p class="text-xs text-muted">{{ authService.displayName() }}</p>
+              <p class="font-mono text-mono-sm text-muted">
+                Admin Console • {{ authService.displayName() }}
+              </p>
             </div>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2.5">
+          <div class="flex flex-wrap items-center gap-2">
             <app-brand-switcher />
 
             @if (!authService.isSuperAdmin() || authService.isReadOnlyBrandView()) {
               <a
                 routerLink="/tracker"
                 role="button"
-                class="inline-flex min-h-touch items-center rounded-md border border-border bg-elevated px-3.5 py-2 text-sm font-medium text-primary transition hover:border-brand"
+                class="rl-btn-secondary px-4 text-label-sm font-semibold"
               >
-                Open Tracker PWA
+                <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                  tablet_mac
+                </span>
+                <span>Tracker PWA</span>
               </a>
             }
 
@@ -85,52 +96,110 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
             <button
               type="button"
               (click)="onSignOut()"
-              class="inline-flex min-h-touch items-center rounded-md border border-border bg-surface px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              class="rl-btn-secondary px-3.5 text-label-sm font-semibold"
             >
-              Sign Out
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                logout
+              </span>
+              <span class="hidden sm:inline">Sign Out</span>
             </button>
           </div>
         </div>
 
-        <nav class="mx-auto mt-3 flex max-w-7xl flex-wrap gap-2 border-t border-border pt-3">
+        <nav
+          aria-label="Admin Console Navigation"
+          class="mx-auto mt-3 flex max-w-[1440px] items-center gap-1.5 overflow-x-auto border-t border-border pt-3"
+        >
           @if (authService.isSuperAdmin()) {
             <a
               routerLink="/admin/super"
               [routerLinkActiveOptions]="{ exact: true }"
-              routerLinkActive="bg-brand text-brand-contrast"
-              class="inline-flex min-h-touch items-center rounded-md px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
             >
-              Brands Governance
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                corporate_fare
+              </span>
+              <span>Brands Governance</span>
             </a>
             <a
               routerLink="/admin/super/allowlist"
-              routerLinkActive="bg-brand text-brand-contrast"
-              class="inline-flex min-h-touch items-center rounded-md px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
             >
-              Super Admin Allowlist
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                admin_panel_settings
+              </span>
+              <span>Super Admin Allowlist</span>
             </a>
           }
 
           @if (!authService.isSuperAdmin() || authService.isReadOnlyBrandView()) {
             <a
               routerLink="/admin/users"
-              routerLinkActive="bg-brand text-brand-contrast"
-              class="inline-flex min-h-touch items-center rounded-md px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
             >
-              Business Users & Roles
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                group
+              </span>
+              <span>Users & Roles</span>
+            </a>
+            <a
+              routerLink="/admin/metadata"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                account_tree
+              </span>
+              <span>Metadata</span>
+            </a>
+            <a
+              routerLink="/admin/products"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                inventory_2
+              </span>
+              <span>Products</span>
+            </a>
+            <a
+              routerLink="/admin/dealers"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                storefront
+              </span>
+              <span>Dealers</span>
+            </a>
+            <a
+              routerLink="/admin/transporters"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                local_shipping
+              </span>
+              <span>Transporters</span>
             </a>
             <a
               routerLink="/admin/overview"
-              routerLinkActive="bg-brand text-brand-contrast"
-              class="inline-flex min-h-touch items-center rounded-md px-3.5 py-2 text-sm font-medium text-secondary transition hover:bg-elevated hover:text-primary"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
             >
-              Workspace Summary
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                space_dashboard
+              </span>
+              <span>Overview</span>
             </a>
           }
         </nav>
       </header>
 
-      <main class="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
+      <main class="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 sm:py-8">
         <router-outlet />
       </main>
     </div>

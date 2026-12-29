@@ -13,6 +13,7 @@ import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BrandUsersModule } from './modules/brand-users/brand-users.module';
 import { HealthController } from './modules/health/health.controller';
+import { MasterDataModule } from './modules/master-data/master-data.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
 import { SuperAdminModule } from './modules/super-admin/super-admin.module';
 
@@ -28,6 +29,7 @@ import { SuperAdminModule } from './modules/super-admin/super-admin.module';
     OnboardingModule,
     SuperAdminModule,
     BrandUsersModule,
+    MasterDataModule,
   ],
   controllers: [HealthController],
   providers: [
