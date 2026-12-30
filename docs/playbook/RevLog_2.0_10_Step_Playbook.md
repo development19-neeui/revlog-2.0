@@ -64,8 +64,10 @@ Each step delivers a vertical, runnable increment of RevLog 2.0 while closing ma
 | :---- | :---- | :---- | :---- | :---- |
 | **Step 1** | Monorepo, Theme, PWA Shell, Core Auth & RLS | Running Angular \+ NestJS monorepo, Light/Dark theme toggle, Google Sign-In, JWT-forwarded RLS, /admin & /tracker shells. | LP-01, LP-03, LP-04, LP-12, LP-13 | Gemini 4 Carbon |
 | **Step 2** | Super Admin Governance, Brand Onboarding & User Roles | Brand registration, Super Admin Approve/Reject/Hold \+ Allowlist \+ Read-Only Brand Switcher, Business User self-onboarding & multi-role approval. | Governance & RBAC | Gemini 4 Carbon |
-| **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update (no pricing), Dealers CRUD, Multi-Region Transporters CRUD. | LP-08 (Pricing removed) | Gemini 4 Neon |
+| **Step 2A** | Stitch MCP Design System, Orchestration Sync & UI Alignment | `docs/design/DESIGN_SYSTEM.md` token & route mapping, synced orchestration rules/skill, Stitch Light/Dark `theme.css` \+ shared primitives, Step 1–2 screen polish. | Visual & WCAG AA Parity | Gemini 4 Neon |
+| **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update, Dealers CRUD, Multi-Region Transporters CRUD. | Master Data Core | Gemini 4 Neon |
 | **Step 3A** | Metadata Governance Upgrade, UUID FKs, `GENERAL` Role & Excel Dropdowns | 9 metadata groups \+ aliases/descriptions, canonical duplicate blocking, `409` delete protection, UUID-linked Master Data, `exceljs` dropdown templates, default `GENERAL` role. | Referential & Role Integrity | Gemini 4 Carbon |
+| **Step 3B** | Master Data Schema Upgrade, Co-Brand Admin, `user_roles` Consolidation & Atomic Bulk Dump | `products.code`/`price`/`description`/`status`, unique brand `code`/`email`/`phone`, `user_brand_memberships.roles TEXT[]` \+ Co-Brand Admin, atomic all-or-nothing Bulk Upload & Dump. | LP-08 Schema & Atomic Bulk | Gemini 4 Carbon |
 | **Step 4** | Live DOA Matrix & Stage TAT Settings | DOA Matrix builder with slab-overlap validation, optional sub-reason, live sequential evaluator \+ unit tests, per-stage TAT & escalation interval settings. | LP-05, LP-06 | Gemini 4 Carbon |
 | **Step 5** | Tracker Return Creation Wizard, Bulk Items & Uploads | iPad-first step-by-step Return Wizard, multi-invoice/product entry, Excel bulk item validation, image compression, signed Storage uploads, Direct-to-Warehouse bypass. | LP-07, LP-08, LP-09 | Gemini 4 Neon |
 | **Step 6** | Operational Dashboard, Search, TAT Filters & Audit Timeline | Minimal operational dashboard with stage KPI counts, drill-down, Return ID/Dealer search, Date/Value/Stage/In-charge/TAT filters, Ticket Detail & Activity Log. | Read-Only Super Admin Verified | Gemini 4 Neon |
@@ -357,6 +359,123 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 \- Write Vitest unit tests for: Sub-reason cascading Return Type → Reason selector, Group Alias display, and locked \`GENERAL\` role chip in \`/admin/users\`.  
 \- Run \`npm run lint\`, \`npm run typecheck\`, and \`npm run test\` — fix all errors before finishing.
 
+**Step 3B: Master Data Schema Upgrade, Co-Brand Admin, `user_roles` Consolidation & Atomic Bulk Upload/Dump**
+
+* **Recommended AI Pro Model: Gemini 4 Carbon**  
+* **Skill to Invoke: `build-vertical-slice`**  
+* **Inputs / Documents to Attach:**  
+  * **`GEMINI.md`**  
+  * **`.agents/rules/revlog-standards.md`**  
+  * **`docs/architecture/technical_architecture_and_db.md`**  
+  * **`docs/architecture/loopholes_and_fixes_register.md`**  
+  * **`docs/playbook/RevLog_2.0_10_Step_Playbook.md`**  
+  * **`docs/design/DESIGN_SYSTEM.md`**  
+* **Workable Deliverable: Upgraded Products/Dealers/Transporters/Users schemas, `user_roles` replaced by `user_brand_memberships.roles TEXT[]`, Co-Brand Admin delegation (with original owner protection), and atomic all-or-nothing Excel Bulk Upload \+ Bulk Dump Update across Products, Dealers, and Transporters.**
+
+**Antigravity Prompt (Copy & Paste):**  
+Using the \`build-vertical-slice\` skill and following \`.agents/rules/revlog-standards.md\` and \`docs/design/DESIGN\_SYSTEM.md\`, execute \*\*Step 3B (Master Data Schema Upgrade, Co-Brand Admin, \`user\_roles\` Consolidation & Atomic Bulk Upload/Dump)\*\* before we begin Step 4\.
+
+\#\#\# Task 1: Sync All Project Documentation First  
+Update these 5 files so Steps 4–10 inherit every locked Step 3B change automatically:  
+1\. \*\*\`GEMINI.md\`\*\*:  
+   \- Add \*\*Step 3B\*\* between Step 3A and Step 4 in the Roadmap.  
+   \- Update Business Invariants:  
+     \- \*\*Product Pricing Reintroduced (LP-08):\*\* \`products\` includes \`price\` (\`NUMERIC(12,2) \>= 0\`), \`description\`, \`status\` (\`BOOLEAN\`), and \`code\` (renamed from \`sku\`). In Step 5 Return Creation, auto-calculate and pre-fill \`initial\_value \= SUM(product.price \* qty)\` as a reference while allowing the Initiator to manually alter \`initial\_value\` before submission; snapshot \`unit\_price\_snapshot\` on \`return\_line\_items\`.  
+     \- \*\*1-Brand-1-User Policy Preserved \+ Co-Brand Admins:\*\* Internal Business Users and Brand Admins remain strictly 1-brand-1-user (\`app\_users.email\` & non-null \`phone\` globally unique). \`user\_roles\` table is dropped; \`roles TEXT\[\]\`, \`is\_brand\_admin\`, \`code\`, \`region\_id\`, \`department\`, \`function\`, and \`designation\` live on \`user\_brand\_memberships\`. Brand Admins can grant/revoke \`is\_brand\_admin\` to approved Business Users (giving full Brand Admin powers for their single brand), while the original Brand Owner (\`brands.owner\_email\`) is protected from demotion.  
+     \- \*\*Atomic Bulk Upload & Dump Update:\*\* Products, Dealers, and Transporters all support downloadable blank Templates and populated Dumps (with read-only \`ID\` column \+ \`Code\` fallback), using strict all-or-nothing validation (reject entire file if any row has an error).  
+2\. \*\*\`.agents/rules/revlog-standards.md\`\*\*:  
+   \- Replace the "No Product Pricing" rule with the \`products.price\` \+ pre-filled/overridable \`initial\_value\` \+ \`unit\_price\_snapshot\` rule.  
+   \- Update RBAC/DB rules to reference \`user\_brand\_memberships.roles TEXT\[\]\` and \`is\_brand\_admin\` (instead of dropped \`user\_roles\`), and document the Postgres trigger protecting \`roles\`/\`is\_brand\_admin\` from self-escalation.  
+3\. \*\*\`docs/architecture/technical\_architecture\_and\_db.md\`\*\*:  
+   \- Update Sections 3.1, 3.2, and 3.3: drop \`user\_roles\`, add \`roles\`, \`is\_brand\_admin\`, \`code\`, \`region\_id\`, \`department\`, \`function\`, \`designation\` to \`user\_brand\_memberships\`; update \`products\` (\`code\`, \`description\`, \`price\`, \`status\`), \`dealers\` (\`code\`, unique \`email\`/\`phone\` per brand), \`transporters\` (\`code\`, unique \`email\`/\`phone\` per brand), and \`return\_line\_items\` (\`product\_code\`, \`unit\_price\_snapshot\`).  
+4\. \*\*\`docs/architecture/loopholes\_and\_fixes\_register.md\`\*\*:  
+   \- Update \*\*LP-08\*\* to reflect \`products.price\` \+ \`unit\_price\_snapshot\` \+ pre-filled manual-override \`initial\_value\` (status \`\[OPEN\]\` for Step 5 return creation, schema ready in Step 3B).  
+5\. \*\*\`docs/playbook/RevLog\_2.0\_10\_Step\_Playbook.md\`\*\*:  
+   \- Insert \*\*Step 3B\*\* into Sections 3 & 4, and update Step 5's prompt to reference \`products.code\` (instead of \`sku\`), filter only \`status \= true\` products for new returns, pre-fill \`initial\_value\` from \`price \* qty\` (editable by user), and store \`unit\_price\_snapshot\` on \`return\_line\_items\`.
+
+\---
+
+\#\#\# Task 2: Database Migration (\`supabase/migrations/\*\_step3b\_schema\_roles\_and\_uniques.sql\`)  
+Write a safe, in-place migration preserving existing Dev data cleanly:  
+1\. \*\*\`products\` Table Updates:\*\*  
+   \- \`ALTER TABLE products RENAME COLUMN sku TO code;\`  
+   \- Add \`description TEXT\`, \`status BOOLEAN NOT NULL DEFAULT true\`, \`price NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (price \>= 0)\`.  
+   \- Replace old SKU unique index with case-insensitive \`CREATE UNIQUE INDEX uq\_products\_brand\_code ON products (brand\_id, lower(code));\`.  
+2\. \*\*\`dealers\` Table Updates:\*\*  
+   \- \`ALTER TABLE dealers RENAME COLUMN dealer\_code TO code;\`  
+   \- Add brand-scoped unique indexes: \`uq\_dealers\_brand\_code ON dealers (brand\_id, lower(code))\`, \`uq\_dealers\_brand\_email ON dealers (brand\_id, lower(email))\`, and \`uq\_dealers\_brand\_phone ON dealers (brand\_id, btrim(phone)) WHERE phone IS NOT NULL AND btrim(phone) \<\> ''\`.  
+3\. \*\*\`transporters\` Table Updates:\*\*  
+   \- Add \`code TEXT\` (backfill any existing Dev rows with \`'TRN-' \|\| lpad(row\_number::text, 4, '0')\` before setting \`NOT NULL\`).  
+   \- Add brand-scoped unique indexes: \`uq\_transporters\_brand\_code ON transporters (brand\_id, lower(code))\`, \`uq\_transporters\_brand\_email ON transporters (brand\_id, lower(email))\`, and \`uq\_transporters\_brand\_phone ON transporters (brand\_id, btrim(phone)) WHERE phone IS NOT NULL AND btrim(phone) \<\> ''\`. (Brand-scoped so external Transporters can still be onboarded by multiple brands.)  
+4\. \*\*\`app\_users\` & \`user\_brand\_memberships\` Consolidation (Drop \`user\_roles\`):\*\*  
+   \- Keep \`app\_users.email\` globally \`UNIQUE\`; add partial unique index \`uq\_app\_users\_phone ON app\_users (btrim(phone)) WHERE phone IS NOT NULL AND btrim(phone) \<\> ''\`.  
+   \- On \`user\_brand\_memberships\`, add:  
+     \- \`roles TEXT\[\] NOT NULL DEFAULT ARRAY\['GENERAL'\]::TEXT\[\]\`  
+     \- \`is\_brand\_admin BOOLEAN NOT NULL DEFAULT false\`  
+     \- \`code TEXT\` (backfill existing internal rows with \`'USR-' \|\| lpad(...)\`, add unique index \`uq\_ubm\_brand\_code ON user\_brand\_memberships (brand\_id, lower(code)) WHERE code IS NOT NULL\`)  
+     \- \`region\_id UUID REFERENCES custom\_metadata(id) ON DELETE RESTRICT\`  
+     \- \`department TEXT\`, \`function TEXT\`, \`designation TEXT\`  
+   \- \*\*Data Backfill before dropping \`user\_roles\`:\*\*  
+     \- Migrate all existing rows from \`user\_roles\` into \`user\_brand\_memberships.roles\` (ensuring \`'GENERAL'\` is always included for approved internal users; keep \`{}\` for \`TRANSPORTER\` rows).  
+     \- Set \`is\_brand\_admin \= true\` on \`user\_brand\_memberships\` for every user whose \`app\_users.user\_type \= 'BRAND\_ADMIN'\` or whose email matches \`brands.owner\_email\`.  
+   \- \*\*Security & Integrity Safeguards on \`user\_brand\_memberships\`:\*\*  
+     \- Add \`CHECK\` constraint validating \`roles \<@ ARRAY\['GENERAL','INITIATOR','APPROVER','WAREHOUSE\_INCHARGE','INSPECTION\_INCHARGE','CLOSURE\_CNAF','CLOSURE\_FOC','CLOSURE\_WARRANTY'\]::TEXT\[\]\`.  
+     \- Add GIN index \`idx\_ubm\_roles ON user\_brand\_memberships USING GIN (roles)\`.  
+     \- Add a \`BEFORE UPDATE\` trigger on \`user\_brand\_memberships\` that blocks any modification to \`roles\` or \`is\_brand\_admin\` unless the caller is an approved Brand Admin of that same brand, AND blocks setting \`is\_brand\_admin \= false\` or \`status \!= 'APPROVED'\` on the brand's original owner (\`brands.owner\_email\`).  
+   \- Update all RLS helper functions / policies that referenced \`user\_roles\` or \`app\_users.user\_type \= 'BRAND\_ADMIN'\` so Co-Brand Admins (\`user\_brand\_memberships.is\_brand\_admin \= true AND status \= 'APPROVED'\`) receive identical Brand Admin RLS access.  
+   \- Finally, \`DROP TABLE IF EXISTS user\_roles;\`.
+
+\---
+
+\#\#\# Task 3: Shared Types (\`packages/shared-types/\`)  
+\- Update Product DTOs (\`code\`, \`description\`, \`price\`, \`status\`, \`product\_type\_id\`, \`product\_group\_id\`, \`product\_category\_id\`), Dealer DTOs (\`code\`, unique \`email\`/\`phone\`), Transporter DTOs (\`code\`, unique \`email\`/\`phone\`), and Business User / Membership DTOs (\`roles\`, \`is\_brand\_admin\`, \`is\_brand\_owner\`, \`code\`, \`region\_id\`, \`department\`, \`function\`, \`designation\`).  
+\- Add standardized \`BulkImportErrorDto\` (\`rowNumber\`, \`column\`, \`value\`, \`message\`) and \`BulkImportResultDto\`.
+
+\---
+
+\#\#\# Task 4: NestJS API Updates (\`apps/api/\`)  
+1\. \*\*Auth, Guards & Users Module (\`auth-onboarding\` / \`users\`):\*\*  
+   \- Update \`GET /api/v1/auth/me\`, \`TenantGuard\`, and \`RolesGuard\` to read \`roles\` and \`is\_brand\_admin\` from \`user\_brand\_memberships\` (zero references to \`user\_roles\`).  
+   \- Update Business User onboarding & \`/api/v1/admin/users\`:  
+     \- Support optional \`code\`, \`region\_id\`, \`department\`, \`function\`, \`designation\` on onboarding and full editing by Brand Admin. Auto-generate \`USR-XXXX\` if \`code\` is left blank on approval/creation.  
+     \- Add Co-Brand Admin toggle (\`is\_brand\_admin\`) in \`PATCH /api/v1/admin/users/:id\`. Reject attempts to demote the original Brand Owner (\`brands.owner\_email\`) with \`403 Forbidden\`.  
+     \- Always lock \`'GENERAL'\` inside \`roles\` for approved internal users.  
+     \- Register \`user\_brand\_memberships.region\_id\` in the Step 3A \*\*Metadata Delete-Protection\*\* registry so a Region linked to any user cannot be deleted (\`409 Conflict\`).  
+2\. \*\*Products, Dealers & Transporters CRUD:\*\*  
+   \- Update all single-record CRUD services/DTOs for the renamed \`code\` fields, new \`description\`/\`price\`/\`status\` on Products, auto-generated \`code\` (\`DLR-XXXX\`, \`TRN-XXXX\`) when omitted, and clean \`409 Conflict\` / \`400 Bad Request\` messages on unique \`code\`/\`email\`/\`phone\` violations.  
+3\. \*\*Atomic All-or-Nothing Bulk Upload & Bulk Dump Update (\`exceljs\`) for ALL THREE Modules (Products, Dealers, Transporters):\*\*  
+   \- Expose 3 endpoints per module (\`/admin/{products\|dealers\|transporters}/template\`, \`/admin/{products\|dealers\|transporters}/export-dump\`, \`/admin/{products\|dealers\|transporters}/bulk\`):  
+     \- \*\*Products Workbook:\*\* Columns \`ID\` (present & read-only/styled in Dump, omitted or blank in Template), \`Code\` (required), \`Name\` (required), \`Description\`, \`Product Type\`, \`Product Group\`, \`Product Category\`, \`Price\`, \`Status\` (\`Active\` / \`Inactive\`). Hidden \`\_Lookups\` sheet powering Excel dropdowns for Type, Group, Category, and Status.  
+     \- \*\*Dealers Workbook:\*\* Columns \`ID\` (Dump), \`Code\` (optional — auto-generated if new & blank), \`Name\` (required), \`Company Name\`, \`Business Type\`, \`Customer Type\`, \`Email\` (required), \`Phone\`, \`Address\` (required), \`Region\` (required — Excel dropdown from hidden \`\_Lookups\` sheet).  
+     \- \*\*Transporters Workbook:\*\* Columns \`ID\` (Dump), \`Code\` (optional — auto-generated if new & blank), \`Name\` (required), \`Email\` (required), \`Phone\`, \`Regions\` (required — comma-separated valid region names, e.g., \`North, South\`), \`Requirements\`. Include a visible \`Valid Regions\` reference sheet listing all active brand regions so users copy exact names cleanly.  
+   \- \*\*Strict All-or-Nothing Atomic Processing:\*\*  
+     1\. Parse all rows and validate \*\*every single row\*\* before touching the DB: required fields, valid metadata names \-\> UUIDs, \`price \>= 0\`, valid \`Active\`/\`Inactive\` status, valid email format, and uniqueness of \`code\`, \`email\`, and \`phone\` both \*\*within the uploaded file\*\* (detect duplicate rows inside Excel) and \*\*against existing brand records\*\* (excluding the matched record itself when updating by \`ID\` or \`Code\`).  
+     2\. \*\*Matching rule:\*\* If \`ID\` is provided, verify it belongs to \`brand\_id\` and update that exact row (allows safely renaming \`Code\`). If \`ID\` is blank, match by \`lower(code)\` within \`brand\_id\`: update if found, insert if new.  
+     3\. \*\*Reject Whole File on Any Error:\*\* If \`errors.length \> 0\`, return \`400 Bad Request\` with \`{ success: false, message: 'Bulk upload failed. Fix all errors and re-upload.', errors: BulkImportErrorDto\[\] }\` and commit \*\*0 rows\*\*.  
+     4\. If \`errors.length \=== 0\`, execute all inserts/updates (and Transporter \`app\_users\` provisioning) inside a single atomic DB transaction / RPC so partial writes never occur.
+
+\---
+
+\#\#\# Task 5: Angular Admin UI Updates (\`apps/web/src/app/features/admin/\`)  
+Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colors, \`OnPush\`, Signals):  
+1\. \*\*\`/admin/products\`:\*\* Update table & form for \`Code\` (formerly SKU), \`Name\`, \`Description\`, \`Price\`, \`Status\` (Active/Inactive toggle badge), \`Product Type\`, \`Product Group\`, \`Product Category\`. Add \*\*"Download Template"\*\*, \*\*"Download Bulk Dump"\*\*, and \*\*"Bulk Upload / Update"\*\* buttons with a detailed scrollable row-by-row error table whenever the whole file is rejected.  
+2\. \*\*\`/admin/dealers\`:\*\* Update table & form for \`Code\` (optional manual or auto-generated), unique \`Email\` & \`Phone\`. Add \*\*"Download Template"\*\*, \*\*"Download Bulk Dump"\*\*, and \*\*"Bulk Upload / Update"\*\* modal with atomic error reporting.  
+3\. \*\*\`/admin/transporters\`:\*\* Add \`Code\` (optional manual or auto-generated), unique \`Email\` & \`Phone\`. Add \*\*"Download Template"\*\*, \*\*"Download Bulk Dump"\*\*, and \*\*"Bulk Upload / Update"\*\* modal (displaying a clear hint: \*"Enter comma-separated region names matching the Valid Regions tab"\*).  
+4\. \*\*\`/admin/users\` & \`/onboarding\`:\*\*  
+   \- Add \`Code\`, \`Region\` (dropdown from \`REGION\` metadata using brand's custom alias), \`Department\`, \`Function\`, \`Designation\` fields (optional on \`/onboarding\`, editable in \`/admin/users\`).  
+   \- Add a \*\*"Brand Admin Access"\*\* toggle/checkbox in \`/admin/users\` to grant/revoke Co-Brand Admin power, with a locked \*\*"Brand Owner"\*\* badge on the original owner row so it cannot be toggled off.  
+   \- Ensure all write controls remain disabled when Super Admin is in Read-Only mode.
+
+\---
+
+\#\#\# Task 6: Tests & Quality Gates  
+\- \*\*Jest (\`apps/api\`):\*\* Unit tests for:  
+  \- \`user\_brand\_memberships.roles\` & Co-Brand Admin guard \+ Brand Owner demotion rejection (\`403\`).  
+  \- Metadata delete protection blocking deletion of a \`REGION\` linked to \`user\_brand\_memberships.region\_id\`.  
+  \- Atomic all-or-nothing bulk upload for Products, Dealers, and Transporters: (a) 1 invalid row rejects entire batch with 0 writes, (b) duplicate email/phone/code inside the Excel file is caught, (c) uploading a Template with an existing \`Code\` updates the record, (d) uploading a Dump with \`ID\` updates the record even if \`Code\` was renamed, (e) comma-separated invalid region in Transporters rejects the whole file.  
+\- \*\*Vitest (\`apps/web\`):\*\* Unit tests for Co-Brand Admin owner-lock UI, Products \`price\`/\`status\` form controls, and bulk error table display.  
+\- Run \`npm run lint\`, \`npm run typecheck\`, and \`npm run test\` — fix all errors before finishing.
+
 ### **Step 4: Live DOA Matrix Builder, Stage TAT Settings & Sequential Evaluation Engine**
 
 > * **Recommended AI Pro Model:** Gemini 4 Carbon  
@@ -372,7 +491,7 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 ``Using the `build-vertical-slice` skill, implement **Step 4 (Live DOA Matrix Engine & Configurable Stage TAT Settings)**.``
 
 ``1. **Database Migration (`supabase/migrations/*_step4_doa_and_tat_settings.sql`):**``  
-   ``- Create `doa_rules` (`brand_id`, `region_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT`, `return_type_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT`, `return_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT`, `return_sub_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` nullable, `purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` nullable, `return_value_slab_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` nullable, `min_value NUMERIC(12,2)`, `max_value NUMERIC(12,2)` nullable, `approver_sequence UUID[] NOT NULL`, `updated_at`, CHECK `max_value IS NULL OR max_value > min_value`). Add composite index on `(brand_id, region_id, return_type_id, return_reason_id)` and register `doa_rules` in Metadata delete-protection checks.``  
+   ``- Create `doa_rules` (`brand_id`, `region`, `return_type`, `return_reason`, `return_sub_reason` nullable, `min_value NUMERIC(12,2)`, `max_value NUMERIC(12,2)` nullable, `approver_sequence UUID[] NOT NULL`, `updated_at`, CHECK `max_value IS NULL OR max_value > min_value`). Add composite index on `(brand_id, region, return_type, return_reason)`.``  
    ``- Create `stage_tat_settings` (`id`, `brand_id`, `stage` CHECK IN `'APPROVAL'`, `'TRANSPORT_ASSIGN'`, `'PICKUP_PENDING'`, `'IN_TRANSIT'`, `'WAREHOUSE_RECEIPT'`, `'INSPECTION'`, `'CLOSURE_TYPE_PENDING'`, `'CLOSURE_SETTLEMENT'`, `threshold_hours INT NOT NULL CHECK (threshold_hours > 0)`, `escalation_interval_hours INT NOT NULL CHECK (escalation_interval_hours > 0)`, `escalate_after_eta_only BOOLEAN NOT NULL DEFAULT false`, `updated_at`, UNIQUE `(brand_id, stage)`).``  
    `- Apply brand-isolated RLS policies (Super Admin Read-Only).`
 
@@ -413,24 +532,24 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 ``Using the `build-vertical-slice` skill, implement **Step 5 (iPad-First Return Creation Wizard, Bulk Item Upload & Storage Attachments)** in `/tracker/create`.``
 
 ``1. **Database Migration (`supabase/migrations/*_step5_return_tickets_core.sql`):**``  
-   ``- Create `return_tickets` (UUID metadata FKs `region_id`, `return_type_id`, `return_reason_id`, nullable `return_sub_reason_id`, nullable `purchase_duration_id`, nullable `return_value_slab_id` all referencing `custom_metadata(id) ON DELETE RESTRICT`; `initial_value NUMERIC(12,2) NOT NULL`, `final_closed_value`, generated `value_variance`, `is_direct_to_warehouse`, `is_incomplete_return`, `current_stage`, `assigned_user_id`, `assigned_transporter_id`, `last_activity_at`, `created_at`, `closed_at`). Register `return_tickets` in Metadata delete-protection checks.``  
-   ``- Create `return_line_items` (nullable `invoice_number`, nullable `invoice_date`, `product_sku`, `is_excess_item BOOLEAN DEFAULT false`, `init_*_qty`, `insp_*_qty`, strict `CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty)` and `CHECK (insp_total_qty IS NULL OR insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty)` — LP-07). **No `unit_price_snapshot` column.**``  
+   ``- Create `return_tickets` (exact columns from architecture doc; `initial_value NUMERIC(12,2) NOT NULL`, `final_closed_value`, generated `value_variance`, `is_direct_to_warehouse`, `is_incomplete_return`, `current_stage`, `assigned_user_id`, `assigned_transporter_id`, `last_activity_at`, `created_at`, `closed_at`).``  
+   ``- Create `return_line_items` (nullable `invoice_number`, nullable `invoice_date`, `product_code`, `unit_price_snapshot NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_price_snapshot >= 0)`, `is_excess_item BOOLEAN DEFAULT false`, `init_*_qty`, `insp_*_qty`, strict `CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty)` and `CHECK (insp_total_qty IS NULL OR insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty)` — LP-07, LP-08).``  
    ``- Create `ticket_attachments` (`id`, `ticket_id`, `brand_id`, `stage`, `file_name`, `file_type`, `file_size_bytes CHECK <= 5242880`, `storage_path`, `uploaded_by`, `created_at`).``  
    ``- Create `ticket_stage_history` and `ticket_activity_logs` with composite indexes.``  
    ``- Create Supabase Storage bucket `revlog-attachments` (private) with brand-scoped RLS.``
 
 ``2. **NestJS API (`apps/api/src/modules/returns/` & `storage/`):**``  
    ``- `POST /api/v1/tracker/storage/signed-upload-url`: Validates `fileSize <= 5 MB` and `existingStageCount < 5`; returns signed upload URL for `{brand_id}/{ticket_id}/{stage}/{uuid}-{filename}`.``  
-   ``- `POST /api/v1/tracker/returns`: Validates all SKUs belong to user's brand, validates `ok + scrap + damaged == total` per item, validates manual `initial_value >= 0`, generates sequential `return_code` (e.g., `RL-2026-0001`).``  
+   ``- `POST /api/v1/tracker/returns`: Validates all `product_code` entries belong to user's brand with `status = true`, freezes `unit_price_snapshot = product.price` on each line item, validates `ok + scrap + damaged == total` per item, validates `initial_value >= 0` (pre-filled from `SUM(product.price * qty)` on frontend and editable by Initiator — LP-08), generates sequential `return_code` (e.g., `RL-2026-0001`).``  
      ``- **Normal Flow:** Calls `DoaService.resolveNextApprover()` to set `current_stage = 'APPROVAL'` and `assigned_user_id = firstApprover`, creates initial `ticket_stage_history` and `ticket_activity_logs` (`CREATED`).``  
      ``- **Direct-to-Warehouse Bypass (LP-09):** When `is_direct_to_warehouse = true`, auto-copy `init_*_qty` into `insp_*_qty` on all line items, set `current_stage = 'CLOSURE_TYPE_PENDING'`, assign to Brand Admin, and log automated system entry in `ticket_activity_logs`.``  
-   ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parses uploaded `.xlsx` template (`Invoice Number`, `Invoice Date`, `Product SKU`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty`), validates SKUs against brand catalog and quantity equality, returns structured valid rows + row-level error details.``
+   ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parses uploaded `.xlsx` template (`Invoice Number`, `Invoice Date`, `Product Code`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty`), validates active (`status = true`) `products.code` against brand catalog and quantity equality, returns structured valid rows (with `price`) + row-level error details.``
 
 ``3. **Angular iPad-First Return Creation Wizard (`apps/web/src/app/features/tracker/create-return/`):**``  
    ``- Clean 5-step guided wizard (one focused section per screen, large `>= 44px` touch targets, `ChangeDetectionStrategy.OnPush`, Signals):``  
      `1. **Select Dealer** (searchable brand dealers; displays auto-pulled Region).`  
-     `2. **Invoices & Products** (toggle between Manual Multi-Invoice/Multi-Product entry with live OK+Scrap+Damaged==Total validation OR Bulk Excel upload with downloadable template and inline red error highlighting).`  
-     `3. **Return Value & Classification** (Manual Return Value input with auto-resolved `RETURN_VALUE` slab badge, cascading Return Type -> Return Reason -> Optional Sub-Reason + optional `PURCHASE_DURATION` from brand Metadata UUIDs, free-text Description).`  
+     ``2. **Invoices & Products** (filter only `status = true` products; toggle between Manual Multi-Invoice/Multi-Product entry with live OK+Scrap+Damaged==Total validation OR Bulk Excel upload with downloadable template and inline red error highlighting).``  
+     ``3. **Return Value & Classification** (Auto-calculated reference `initial_value = SUM(product.price * qty)` pre-filled and manually editable by Initiator before submission, cascading Return Type -> Return Reason -> Optional Sub-Reason + optional `PURCHASE_DURATION` from brand Metadata UUIDs, free-text Description).``  
      ``4. **Attachments** (up to 5 files, `<= 5 MB` each; compress images on frontend with `browser-image-compression` before uploading; in-app image/PDF preview + limit warnings).``  
      `5. **Review & Submit** (summary card + "This return is directly received at warehouse" checkbox).`
 

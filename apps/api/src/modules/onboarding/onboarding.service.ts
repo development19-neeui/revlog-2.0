@@ -10,6 +10,7 @@ import type {
   BrandLogoSignedUploadResponse,
   BrandStatus,
   MembershipStatus,
+  OnboardingBrandRegionsResponse,
   OnboardingResultResponse,
 } from '@revlog/shared-types';
 import type { ResolvedAuthContext } from '../../common/interfaces/authenticated-request.interface';
@@ -47,6 +48,30 @@ export class OnboardingService {
     }
 
     return data ?? [];
+  }
+
+  async listApprovedBrandRegions(
+    brandId: string,
+  ): Promise<OnboardingBrandRegionsResponse> {
+    const supabase = this.requestSupabase.getClient();
+    const { data, error } = await supabase.rpc('get_onboarding_brand_regions', {
+      p_brand_id: brandId,
+    });
+
+    if (error || !data) {
+      throw new BadRequestException(
+        `Failed to fetch brand regions: ${error?.message ?? 'Unknown error'}`,
+      );
+    }
+
+    const parsed = data as {
+      regionAlias?: string;
+      regions?: Array<{ id: string; label: string }>;
+    };
+    return {
+      regionAlias: parsed.regionAlias ?? 'Regions',
+      regions: Array.isArray(parsed.regions) ? parsed.regions : [],
+    };
   }
 
   async createBrandLogoUploadUrl(
@@ -102,7 +127,11 @@ export class OnboardingService {
 
     if (error || !data) {
       if (error?.code === '23505') {
-        throw new ConflictException('Account is already onboarded');
+        throw new ConflictException(
+          error.message.toLowerCase().includes('phone')
+            ? 'Phone number is already registered to another user'
+            : 'Account is already onboarded',
+        );
       }
       throw new BadRequestException(
         `Brand registration failed: ${error?.message ?? 'Unknown error'}`,
@@ -123,10 +152,25 @@ export class OnboardingService {
       p_brand_id: dto.brandId,
       p_full_name: dto.fullName.trim(),
       p_phone: dto.phone.trim(),
+      p_code: dto.code?.trim() || null,
+      p_region_id: dto.regionId?.trim() || null,
+      p_department: dto.department?.trim() || null,
+      p_function: dto.function?.trim() || null,
+      p_designation: dto.designation?.trim() || null,
     });
 
     if (error || !data) {
       if (error?.code === '23505') {
+        if (error.message.toLowerCase().includes('phone')) {
+          throw new ConflictException(
+            'Phone number is already registered to another RevLog user',
+          );
+        }
+        if (error.message.toLowerCase().includes('code')) {
+          throw new ConflictException(
+            `Employee Code "${dto.code?.trim() ?? ''}" already exists in this brand`,
+          );
+        }
         throw new ConflictException('Account is already onboarded');
       }
       throw new BadRequestException(

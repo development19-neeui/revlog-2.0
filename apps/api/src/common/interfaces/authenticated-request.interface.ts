@@ -10,6 +10,7 @@ export interface ResolvedAuthContext {
   email: string;
   accessToken: string;
   isSuperAdmin: boolean;
+  isBrandAdmin?: boolean;
   appUser: AppUserProfile | null;
   memberships: UserBrandMembershipSummary[];
   activeBrandId: string | null;

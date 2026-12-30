@@ -18,6 +18,7 @@ const BRAND_B = '22222222-2222-4222-8222-222222222222';
 
 interface MockHttpRequest {
   method: string;
+  url?: string;
   headers: Record<string, string | undefined>;
   query?: Record<string, string | undefined>;
   authContext?: ResolvedAuthContext;
@@ -47,6 +48,7 @@ function buildBaseAuthContext(
     email: 'user@brand.com',
     accessToken: 'jwt-token',
     isSuperAdmin: false,
+    isBrandAdmin: false,
     appUser: {
       id: 'app-user-1',
       authUserId: 'auth-uuid-1',
@@ -64,19 +66,21 @@ function buildBaseAuthContext(
         brandName: 'Bansa Tools',
         brandStatus: 'APPROVED',
         membershipStatus: 'APPROVED',
-        roles: ['INITIATOR'],
+        roles: ['GENERAL', 'INITIATOR'],
+        isBrandAdmin: false,
+        isBrandOwner: false,
       },
     ],
     activeBrandId: BRAND_A,
     activeBrandName: 'Bansa Tools',
-    activeRoles: ['INITIATOR'],
+    activeRoles: ['GENERAL', 'INITIATOR'],
     isReadOnlyBrandView: false,
     ...overrides,
   };
 }
 
 describe('SupabaseAuthGuard', () => {
-  const mockGetConfig = jest.fn((key: string) => {
+  const mockGetConfig = jest.fn((key: string): string => {
     if (key === 'SUPER_ADMIN_EMAILS') {
       return 'root@revlog.io';
     }
@@ -94,7 +98,6 @@ describe('SupabaseAuthGuard', () => {
     appUserByAuthId?: Record<string, unknown> | null;
     appUserByEmail?: Record<string, unknown> | null;
     memberships?: Record<string, unknown>[];
-    roles?: Record<string, unknown>[];
   }): SupabaseClient {
     return {
       auth: {
@@ -137,17 +140,6 @@ describe('SupabaseAuthGuard', () => {
               eq: () => ({
                 returns: jest.fn().mockResolvedValue({
                   data: options.memberships ?? [],
-                }),
-              }),
-            }),
-          };
-        }
-        if (table === 'user_roles') {
-          return {
-            select: () => ({
-              eq: () => ({
-                returns: jest.fn().mockResolvedValue({
-                  data: options.roles ?? [],
                 }),
               }),
             }),
@@ -205,7 +197,7 @@ describe('SupabaseAuthGuard', () => {
     );
   });
 
-  it('should forward caller JWT (LP-01) and resolve pre-seeded email user before auth_user_id link (LP-13)', async () => {
+  it('should forward caller JWT (LP-01), resolve roles/is_brand_admin from user_brand_memberships, and resolve pre-seeded email user (LP-13)', async () => {
     const supabaseMock = buildSupabaseMock({
       user: {
         id: 'google-uid-99',
@@ -228,10 +220,17 @@ describe('SupabaseAuthGuard', () => {
           id: 'mem-legacy',
           brand_id: BRAND_A,
           status: 'APPROVED',
-          brands: { id: BRAND_A, name: 'Bansa Tools', status: 'APPROVED' },
+          roles: ['GENERAL', 'INITIATOR'],
+          is_brand_admin: true,
+          code: 'USR-0009',
+          brands: {
+            id: BRAND_A,
+            name: 'Bansa Tools',
+            status: 'APPROVED',
+            owner_email: 'owner@brand.com',
+          },
         },
       ],
-      roles: [{ brand_id: BRAND_A, role_key: 'INITIATOR' }],
     });
 
     const createForToken = jest.fn().mockReturnValue(supabaseMock);
@@ -249,7 +248,9 @@ describe('SupabaseAuthGuard', () => {
     expect(createForToken).toHaveBeenCalledWith('caller-supabase-jwt');
     expect(req.authContext?.appUser?.legacyMongoId).toBe('507f1f77bcf86cd799439011');
     expect(req.authContext?.activeBrandId).toBe(BRAND_A);
-    expect(req.authContext?.activeRoles).toEqual(['INITIATOR']);
+    expect(req.authContext?.activeRoles).toEqual(['GENERAL', 'INITIATOR']);
+    expect(req.authContext?.isBrandAdmin).toBe(true);
+    expect(req.authContext?.memberships[0]?.isBrandOwner).toBe(false);
   });
 
   it('should mark Super Admin brand inspection as Read-Only when X-Brand-Id is passed', async () => {
@@ -365,7 +366,8 @@ describe('TenantGuard', () => {
             brandName: 'Held Brand',
             brandStatus: 'ON_HOLD',
             membershipStatus: 'APPROVED',
-            roles: ['INITIATOR'],
+            roles: ['GENERAL', 'INITIATOR'],
+            isBrandAdmin: false,
           },
         ],
       }),
@@ -399,6 +401,7 @@ describe('TenantGuard', () => {
             brandStatus: 'APPROVED',
             membershipStatus: 'APPROVED',
             roles: [],
+            isBrandAdmin: false,
           },
           {
             id: 'mem-b',
@@ -407,6 +410,7 @@ describe('TenantGuard', () => {
             brandStatus: 'APPROVED',
             membershipStatus: 'APPROVED',
             roles: [],
+            isBrandAdmin: false,
           },
         ],
       }),
@@ -452,6 +456,58 @@ describe('RolesGuard', () => {
     );
   });
 
+  it('should grant Co-Brand Admin (BUSINESS_USER with isBrandAdmin=true) full access to BRAND_ADMIN-only routes', () => {
+    const reflectorCoAdmin = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BRAND_ADMIN'])
+        .mockReturnValueOnce(undefined),
+    } as unknown as Reflector;
+    const guardCoAdmin = new RolesGuard(reflectorCoAdmin);
+
+    const coAdminReq: MockHttpRequest = {
+      method: 'POST',
+      url: '/api/v1/admin/products',
+      headers: {},
+      authContext: buildBaseAuthContext({
+        isBrandAdmin: true,
+        memberships: [
+          {
+            id: 'mem-co-1',
+            brandId: BRAND_A,
+            brandName: 'Bansa Tools',
+            brandStatus: 'APPROVED',
+            membershipStatus: 'APPROVED',
+            roles: ['GENERAL'],
+            isBrandAdmin: true,
+            isBrandOwner: false,
+          },
+        ],
+      }),
+    };
+    expect(guardCoAdmin.canActivate(createMockExecutionContext(coAdminReq))).toBe(
+      true,
+    );
+
+    const reflectorRegular = {
+      getAllAndOverride: jest
+        .fn()
+        .mockReturnValueOnce(['BRAND_ADMIN'])
+        .mockReturnValueOnce(undefined),
+    } as unknown as Reflector;
+    const guardRegular = new RolesGuard(reflectorRegular);
+
+    const regularUserReq: MockHttpRequest = {
+      method: 'POST',
+      url: '/api/v1/admin/products',
+      headers: {},
+      authContext: buildBaseAuthContext({ isBrandAdmin: false }),
+    };
+    expect(() =>
+      guardRegular.canActivate(createMockExecutionContext(regularUserReq)),
+    ).toThrow(ForbiddenException);
+  });
+
   it('should allow BUSINESS_USER holding required role and reject missing role', () => {
     const reflectorAllowed = {
       getAllAndOverride: jest
@@ -464,7 +520,7 @@ describe('RolesGuard', () => {
     const okReq: MockHttpRequest = {
       method: 'POST',
       headers: {},
-      authContext: buildBaseAuthContext({ activeRoles: ['INITIATOR'] }),
+      authContext: buildBaseAuthContext({ activeRoles: ['GENERAL', 'INITIATOR'] }),
     };
     expect(guardAllowed.canActivate(createMockExecutionContext(okReq))).toBe(true);
 
@@ -490,7 +546,7 @@ describe('RolesGuard', () => {
     } as unknown as Reflector;
     const guardGet = new RolesGuard(reflectorGet);
 
-    const generalOnlyGetReq = {
+    const generalOnlyGetReq: MockHttpRequest = {
       method: 'GET',
       url: '/api/v1/tracker/returns',
       headers: {},
@@ -500,7 +556,6 @@ describe('RolesGuard', () => {
       guardGet.canActivate(createMockExecutionContext(generalOnlyGetReq)),
     ).toBe(true);
 
-    // Stage write POST on /api/v1/tracker/returns with only GENERAL must throw 403 Forbidden
     const reflectorPost = {
       getAllAndOverride: jest
         .fn()
@@ -509,7 +564,7 @@ describe('RolesGuard', () => {
     } as unknown as Reflector;
     const guardPost = new RolesGuard(reflectorPost);
 
-    const generalOnlyPostReq = {
+    const generalOnlyPostReq: MockHttpRequest = {
       method: 'POST',
       url: '/api/v1/tracker/returns',
       headers: {},
@@ -519,7 +574,6 @@ describe('RolesGuard', () => {
       guardPost.canActivate(createMockExecutionContext(generalOnlyPostReq)),
     ).toThrow(ForbiddenException);
 
-    // Adding stage role INITIATOR unlocks POST on /api/v1/tracker/returns
     const reflectorStageOk = {
       getAllAndOverride: jest
         .fn()
@@ -528,7 +582,7 @@ describe('RolesGuard', () => {
     } as unknown as Reflector;
     const guardStageOk = new RolesGuard(reflectorStageOk);
 
-    const initiatorPostReq = {
+    const initiatorPostReq: MockHttpRequest = {
       method: 'POST',
       url: '/api/v1/tracker/returns',
       headers: {},

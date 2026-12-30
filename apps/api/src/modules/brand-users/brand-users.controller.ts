@@ -27,6 +27,7 @@ import { BrandUsersService } from './brand-users.service';
 import {
   DecideBusinessUserDto,
   UpdateBusinessUserRolesDto,
+  UpdateUserDto,
 } from './dto/brand-users.dto';
 
 @Controller('admin/users')
@@ -62,6 +63,19 @@ export class BrandUsersController {
     @Param('userId', ParseUUIDPipe) userId: string,
     @Body() dto: UpdateBusinessUserRolesDto,
   ): Promise<BrandBusinessUserRecord> {
-    return this.brandUsersService.updateBusinessUserRoles(tenant.brandId, userId, dto);
+    return this.brandUsersService.updateBusinessUserRoles(
+      tenant.brandId,
+      userId,
+      dto,
+    );
+  }
+
+  @Patch(':userId')
+  updateUser(
+    @CurrentTenant() tenant: TenantContext,
+    @Param('userId', ParseUUIDPipe) userId: string,
+    @Body() dto: UpdateUserDto,
+  ): Promise<BrandBusinessUserRecord> {
+    return this.brandUsersService.updateBrandUser(tenant.brandId, userId, dto);
   }
 }

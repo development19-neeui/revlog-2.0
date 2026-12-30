@@ -8,10 +8,20 @@ export class AuthService {
     const needsOnboarding =
       !authContext.isSuperAdmin && authContext.appUser === null;
 
+    const activeMem = authContext.memberships.find(
+      (m) => m.brandId === authContext.activeBrandId,
+    );
+    const isBrandAdmin = Boolean(
+      authContext.isBrandAdmin ||
+        activeMem?.isBrandAdmin ||
+        authContext.appUser?.userType === 'BRAND_ADMIN',
+    );
+
     return {
       authUserId: authContext.authUserId,
       email: authContext.email,
       isSuperAdmin: authContext.isSuperAdmin,
+      isBrandAdmin,
       isReadOnlyBrandView: authContext.isReadOnlyBrandView,
       activeBrandId: authContext.activeBrandId,
       activeBrandName: authContext.activeBrandName,

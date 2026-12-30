@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -8,9 +9,14 @@ import {
   Patch,
   Post,
   Query,
+  Res,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import type { DealerRecord } from '@revlog/shared-types';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { BulkImportResultDto, DealerRecord } from '@revlog/shared-types';
+import type { Response } from 'express';
 import {
   AllowedUserTypes,
   CurrentTenant,
@@ -22,6 +28,11 @@ import { TenantGuard } from '../../common/guards/tenant.guard';
 import type { TenantContext } from '../../common/interfaces/authenticated-request.interface';
 import { DealersService } from './dealers.service';
 import { CreateDealerDto, UpdateDealerDto } from './dto/dealers.dto';
+
+interface UploadedSpreadsheetFile {
+  buffer: Buffer;
+  originalname?: string;
+}
 
 @Controller('admin/dealers')
 @UseGuards(SupabaseAuthGuard, ReadOnlySuperAdminGuard, TenantGuard, RolesGuard)
@@ -38,6 +49,46 @@ export class DealersController {
     return this.dealersService.list(tenant.brandId, search, regionId);
   }
 
+  @Get('template')
+  @AllowedUserTypes('BRAND_ADMIN', 'BUSINESS_USER')
+  async downloadTemplate(
+    @CurrentTenant() tenant: TenantContext,
+    @Res() res: Response,
+  ): Promise<void> {
+    const buffer = await this.dealersService.generateTemplateWorkbook(
+      tenant.brandId,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="revlog-dealers-template.xlsx"',
+    );
+    res.send(buffer);
+  }
+
+  @Get('export-dump')
+  @AllowedUserTypes('BRAND_ADMIN', 'BUSINESS_USER')
+  async exportDump(
+    @CurrentTenant() tenant: TenantContext,
+    @Res() res: Response,
+  ): Promise<void> {
+    const buffer = await this.dealersService.generateDumpWorkbook(
+      tenant.brandId,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="revlog-dealers-dump.xlsx"',
+    );
+    res.send(buffer);
+  }
+
   @Post()
   @AllowedUserTypes('BRAND_ADMIN')
   create(
@@ -45,6 +96,23 @@ export class DealersController {
     @Body() dto: CreateDealerDto,
   ): Promise<DealerRecord> {
     return this.dealersService.create(tenant.brandId, dto);
+  }
+
+  @Post('bulk')
+  @AllowedUserTypes('BRAND_ADMIN')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }),
+  )
+  bulkUpsert(
+    @CurrentTenant() tenant: TenantContext,
+    @UploadedFile() file?: UploadedSpreadsheetFile,
+  ): Promise<BulkImportResultDto> {
+    if (!file) {
+      throw new BadRequestException('Please attach an Excel (.xlsx/.xls/.csv) file');
+    }
+    return this.dealersService.bulkUpsertFromBuffer(tenant.brandId, file.buffer);
   }
 
   @Patch(':id')

@@ -1,8 +1,9 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import type {
   ApiSuccessEnvelope,
-  BulkProductUpsertResponse,
+  BulkImportErrorDto,
+  BulkImportResultDto,
   CustomMetadataRecord,
   DealerRecord,
   MetadataGroupSettingDto,
@@ -15,6 +16,8 @@ import { Observable } from 'rxjs';
 import { map } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ApiService } from './api.service';
+
+export type BulkMasterModule = 'products' | 'dealers' | 'transporters';
 
 export interface CreateMetadataPayload {
   metaKey: MetadataKey;
@@ -34,30 +37,54 @@ export interface UpdateMetadataPayload {
 }
 
 export interface ProductMutationPayload {
-  sku: string;
+  code: string;
   name: string;
+  description?: string | null;
+  price?: number;
+  status?: boolean;
   productTypeId?: string | null;
   productGroupId?: string | null;
   productCategoryId?: string | null;
 }
 
 export interface DealerMutationPayload {
+  code?: string;
   name: string;
   companyName?: string;
   businessType?: string;
   customerType?: string;
-  email?: string;
-  phone?: string;
+  email?: string | null;
+  phone?: string | null;
   address: string;
   regionId: string;
 }
 
 export interface TransporterMutationPayload {
+  code?: string;
   name: string;
   regionIds: string[];
   email: string;
-  phone?: string;
+  phone?: string | null;
   requirements?: Record<string, unknown>;
+}
+
+export function extractBulkImportErrors(err: unknown): BulkImportErrorDto[] {
+  if (typeof err !== 'object' || err === null || !('error' in err)) {
+    return [];
+  }
+  const body = (err as { error?: unknown }).error;
+  if (typeof body !== 'object' || body === null) {
+    return [];
+  }
+  const topErrors = (body as { errors?: unknown }).errors;
+  if (Array.isArray(topErrors)) {
+    return topErrors as BulkImportErrorDto[];
+  }
+  const nestedError = (body as { error?: { errors?: unknown } }).error;
+  if (nestedError && Array.isArray(nestedError.errors)) {
+    return nestedError.errors as BulkImportErrorDto[];
+  }
+  return [];
 }
 
 @Injectable({
@@ -122,16 +149,45 @@ export class MasterDataApiService {
     return this.api.delete<{ deleted: true; id: string }>(`/admin/metadata/${id}`);
   }
 
-  // Products (No pricing — LP-08; Metadata UUIDs — Step 3A)
+  // Shared Atomic Bulk Template / Dump / Upload Helpers
+  downloadTemplate(module: BulkMasterModule): Observable<Blob> {
+    return this.http.get(`${this.baseUrl}/admin/${module}/template`, {
+      responseType: 'blob',
+    });
+  }
+
+  downloadDump(module: BulkMasterModule): Observable<Blob> {
+    return this.http.get(`${this.baseUrl}/admin/${module}/export-dump`, {
+      responseType: 'blob',
+    });
+  }
+
+  bulkImport(
+    module: BulkMasterModule,
+    file: File,
+  ): Observable<BulkImportResultDto> {
+    const formData = new FormData();
+    formData.append('file', file);
+    return this.http
+      .post<ApiSuccessEnvelope<BulkImportResultDto>>(
+        `${this.baseUrl}/admin/${module}/bulk`,
+        formData,
+      )
+      .pipe(map((envelope) => envelope.data));
+  }
+
+  // Products
   listProducts(
     search?: string,
     page = 1,
     limit = 25,
+    onlyActive?: boolean,
   ): Observable<PaginatedResult<ProductRecord>> {
     return this.api.get<PaginatedResult<ProductRecord>>('/admin/products', {
       search: search?.trim() || undefined,
       page,
       limit,
+      onlyActive,
     });
   }
 
@@ -154,28 +210,6 @@ export class MasterDataApiService {
 
   deleteProduct(id: string): Observable<{ deleted: true; id: string }> {
     return this.api.delete<{ deleted: true; id: string }>(`/admin/products/${id}`);
-  }
-
-  downloadProductTemplate(): Observable<Blob> {
-    return this.http.get(`${this.baseUrl}/admin/products/template`, {
-      responseType: 'blob',
-    });
-  }
-
-  bulkUploadProducts(
-    file: File,
-    dryRun = false,
-  ): Observable<BulkProductUpsertResponse> {
-    const formData = new FormData();
-    formData.append('file', file);
-    const params = new HttpParams().set('dryRun', String(dryRun));
-    return this.http
-      .post<ApiSuccessEnvelope<BulkProductUpsertResponse>>(
-        `${this.baseUrl}/admin/products/bulk`,
-        formData,
-        { params },
-      )
-      .pipe(map((envelope) => envelope.data));
   }
 
   // Dealers
