@@ -6,7 +6,6 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { User } from '@supabase/supabase-js';
 import type {
   AppUserProfile,
   BrandStatus,
@@ -15,6 +14,7 @@ import type {
   UserBrandMembershipSummary,
   UserType,
 } from '@revlog/shared-types';
+import type { User } from '@supabase/supabase-js';
 import { parseCsvList, type ValidatedEnv } from '../../config/env.schema';
 import {
   extractBearerToken,
@@ -41,18 +41,21 @@ interface BrandJoinRow {
   name: string;
   status: BrandStatus;
   status_remarks?: string | null;
+  owner_email?: string | null;
 }
 
 interface MembershipRow {
   id: string;
   brand_id: string;
   status: MembershipStatus;
+  roles?: RoleKey[] | null;
+  is_brand_admin?: boolean | null;
+  code?: string | null;
+  region_id?: string | null;
+  department?: string | null;
+  function?: string | null;
+  designation?: string | null;
   brands: BrandJoinRow | BrandJoinRow[] | null;
-}
-
-interface UserRoleRow {
-  brand_id: string;
-  role_key: RoleKey;
 }
 
 export function isGoogleAuthenticatedUser(user: User): boolean {
@@ -118,8 +121,11 @@ export class SupabaseAuthGuard implements CanActivate {
 
     let isSuperAdmin = Boolean(allowlistRows && allowlistRows.length > 0);
 
-    // Fallback initial claim if super_admin_allowlist has not been seeded yet
-    if (!isSuperAdmin && this.bootstrapSuperAdmins.has(normalizedEmail) && typeof supabase.rpc === 'function') {
+    if (
+      !isSuperAdmin &&
+      this.bootstrapSuperAdmins.has(normalizedEmail) &&
+      typeof supabase.rpc === 'function'
+    ) {
       const { data: seededRow, error: seedErr } = await supabase.rpc(
         'ensure_super_admin_profile',
         { p_allow_initial_seed: true },
@@ -175,28 +181,24 @@ export class SupabaseAuthGuard implements CanActivate {
 
     let memberships: UserBrandMembershipSummary[] = [];
     if (appUser && !isSuperAdmin) {
-      const [{ data: membershipRows }, { data: roleRows }] = await Promise.all([
-        supabase
-          .from('user_brand_memberships')
-          .select('id, brand_id, status, brands(id, name, status, status_remarks)')
-          .eq('user_id', appUser.id)
-          .returns<MembershipRow[]>(),
-        supabase
-          .from('user_roles')
-          .select('brand_id, role_key')
-          .eq('user_id', appUser.id)
-          .returns<UserRoleRow[]>(),
-      ]);
-
-      const rolesByBrand = new Map<string, RoleKey[]>();
-      for (const role of roleRows ?? []) {
-        const list = rolesByBrand.get(role.brand_id) ?? [];
-        list.push(role.role_key);
-        rolesByBrand.set(role.brand_id, list);
-      }
+      const { data: membershipRows } = await supabase
+        .from('user_brand_memberships')
+        .select(
+          'id, brand_id, status, roles, is_brand_admin, code, region_id, department, function, designation, brands(id, name, status, status_remarks, owner_email)',
+        )
+        .eq('user_id', appUser.id)
+        .returns<MembershipRow[]>();
 
       memberships = (membershipRows ?? []).map((row) => {
         const brandObj = Array.isArray(row.brands) ? row.brands[0] : row.brands;
+        const ownerEmail = brandObj?.owner_email?.trim().toLowerCase() ?? '';
+        const isBrandOwner =
+          Boolean(ownerEmail) && ownerEmail === appUser.email.trim().toLowerCase();
+        const isBrandAdmin =
+          appUser.userType === 'BRAND_ADMIN' ||
+          isBrandOwner ||
+          Boolean(row.is_brand_admin);
+
         return {
           id: row.id,
           brandId: row.brand_id,
@@ -204,7 +206,14 @@ export class SupabaseAuthGuard implements CanActivate {
           brandStatus: brandObj?.status ?? 'PENDING',
           brandStatusRemarks: brandObj?.status_remarks ?? null,
           membershipStatus: row.status,
-          roles: rolesByBrand.get(row.brand_id) ?? [],
+          roles: Array.isArray(row.roles) ? row.roles : [],
+          isBrandAdmin,
+          isBrandOwner,
+          code: row.code ?? null,
+          regionId: row.region_id ?? null,
+          department: row.department ?? null,
+          function: row.function ?? null,
+          designation: row.designation ?? null,
         };
       });
     }
@@ -218,6 +227,7 @@ export class SupabaseAuthGuard implements CanActivate {
     let activeBrandId: string | null = null;
     let activeBrandName: string | null = null;
     let activeRoles: RoleKey[] = [];
+    let isBrandAdmin = false;
     let isReadOnlyBrandView = false;
 
     if (isSuperAdmin) {
@@ -243,6 +253,9 @@ export class SupabaseAuthGuard implements CanActivate {
       activeBrandId = selected?.brandId ?? null;
       activeBrandName = selected?.brandName ?? null;
       activeRoles = selected?.roles ?? [];
+      isBrandAdmin = Boolean(
+        selected?.isBrandAdmin || appUser?.userType === 'BRAND_ADMIN',
+      );
     }
 
     request.authContext = {
@@ -250,6 +263,7 @@ export class SupabaseAuthGuard implements CanActivate {
       email: normalizedEmail,
       accessToken: token,
       isSuperAdmin,
+      isBrandAdmin,
       appUser,
       memberships,
       activeBrandId,

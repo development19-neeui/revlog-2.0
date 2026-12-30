@@ -76,7 +76,7 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
 
             @if (
               authService.isSuperAdmin() ||
-              authService.me()?.appUser?.userType === 'BRAND_ADMIN'
+              authService.isBrandAdmin()
             ) {
               <a
                 routerLink="/admin"

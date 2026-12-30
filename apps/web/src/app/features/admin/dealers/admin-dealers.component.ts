@@ -16,6 +16,7 @@ import {
 } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import type {
+  BulkImportResultDto,
   CustomMetadataRecord,
   DealerRecord,
   MetadataGroupSettingDto,
@@ -23,12 +24,13 @@ import type {
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { BulkImportModalComponent } from '../../../shared/components/bulk-import-modal/bulk-import-modal.component';
 import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 @Component({
   selector: 'app-admin-dealers',
   standalone: true,
-  imports: [ReactiveFormsModule, FormsModule, RouterLink],
+  imports: [ReactiveFormsModule, FormsModule, RouterLink, BulkImportModalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -36,24 +38,59 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
         <div>
           <h1 class="font-display text-headline-lg text-primary">Dealers Directory</h1>
           <p class="mt-1 text-body-md text-secondary">
-            Manage authorized Dealers with server-generated Dealer Codes
-            (<span class="font-mono">DLR-XXXX</span>), mandatory pickup addresses, and
-            UUID-linked {{ regionAlias() }}.
+            Manage authorized Dealers with optional manual or auto-generated Codes
+            (<span class="font-mono">DLR-XXXX</span>), unique Email & Phone per brand,
+            and atomic Excel Bulk Upload / Dump updates.
           </p>
         </div>
 
-        @if (!authService.isReadOnlyBrandView()) {
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            (click)="openFormModal(null)"
-            class="rl-btn-primary"
+            (click)="onDownloadFile('template')"
+            class="rl-btn-secondary"
           >
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              add
+              download
             </span>
-            <span>Add Dealer</span>
+            <span>Download Template</span>
           </button>
-        }
+
+          <button
+            type="button"
+            (click)="onDownloadFile('dump')"
+            class="rl-btn-secondary"
+          >
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+              table_view
+            </span>
+            <span>Download Bulk Dump</span>
+          </button>
+
+          @if (!authService.isReadOnlyBrandView()) {
+            <button
+              type="button"
+              (click)="bulkModalOpen.set(true)"
+              class="rl-btn-secondary"
+            >
+              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                upload_file
+              </span>
+              <span>Bulk Upload / Update</span>
+            </button>
+
+            <button
+              type="button"
+              (click)="openFormModal(null)"
+              class="rl-btn-primary"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                add
+              </span>
+              <span>Add Dealer</span>
+            </button>
+          }
+        </div>
       </div>
 
       <!-- Filters -->
@@ -71,7 +108,7 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
               aria-label="Search dealers"
               [ngModel]="searchQuery()"
               (ngModelChange)="onSearchChange($event)"
-              placeholder="Search code, name, or company..."
+              placeholder="Search code, name, email, or company..."
               class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
             />
           </div>
@@ -121,11 +158,11 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
         <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
-              <th class="rl-th">Dealer Code</th>
+              <th class="rl-th">Code</th>
               <th class="rl-th">Dealer & Company</th>
               <th class="rl-th">{{ regionAlias() }}</th>
               <th class="rl-th">Pickup Address</th>
-              <th class="rl-th">Contact</th>
+              <th class="rl-th">Unique Contact</th>
               @if (!authService.isReadOnlyBrandView()) {
                 <th class="rl-th text-right">Actions</th>
               }
@@ -136,7 +173,7 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
               <tr class="transition-colors duration-state hover:bg-elevated/60">
                 <td class="rl-td">
                   <span class="rl-badge-info font-mono text-mono-sm">
-                    {{ dealer.dealerCode }}
+                    {{ dealer.code }}
                   </span>
                 </td>
                 <td class="rl-td">
@@ -217,18 +254,9 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
             (ngSubmit)="onSaveDealer()"
             class="rl-card max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto shadow-modal sm:p-7"
           >
-            <div class="flex items-center justify-between gap-2">
-              <h2 class="font-display text-headline-md text-primary">
-                {{ editingDealer() ? 'Edit Dealer' : 'Add Dealer' }}
-              </h2>
-              @if (editingDealer(); as ed) {
-                <span class="rl-badge-info font-mono text-mono-sm">{{ ed.dealerCode }}</span>
-              } @else {
-                <span class="rl-badge-neutral font-mono text-mono-sm">
-                  Code Auto-Generated
-                </span>
-              }
-            </div>
+            <h2 class="font-display text-headline-md text-primary">
+              {{ editingDealer() ? 'Edit Dealer' : 'Add Dealer' }}
+            </h2>
 
             @if (activeRegions().length === 0) {
               <div class="rounded-lg border border-status-warn bg-status-warn-bg p-3.5 text-body-sm text-status-warn-fg">
@@ -240,7 +268,20 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
               </div>
             }
 
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid gap-4 sm:grid-cols-3">
+              <div>
+                <label for="dlrCode" class="rl-label">
+                  Code {{ editingDealer() ? '*' : '(Blank = Auto DLR-XXXX)' }}
+                </label>
+                <input
+                  id="dlrCode"
+                  type="text"
+                  formControlName="code"
+                  placeholder="Auto-generated if blank"
+                  class="rl-input mt-1.5 font-mono"
+                />
+              </div>
+
               <div>
                 <label for="dlrName" class="rl-label">Dealer Name *</label>
                 <input
@@ -302,7 +343,7 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
-                <label for="dlrEmail" class="rl-label">Email</label>
+                <label for="dlrEmail" class="rl-label">Unique Email</label>
                 <input
                   id="dlrEmail"
                   type="email"
@@ -312,7 +353,7 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
                 />
               </div>
               <div>
-                <label for="dlrPhone" class="rl-label">Phone</label>
+                <label for="dlrPhone" class="rl-label">Unique Phone</label>
                 <input
                   id="dlrPhone"
                   type="tel"
@@ -353,6 +394,16 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
           </form>
         </div>
       }
+
+      @if (bulkModalOpen()) {
+        <app-bulk-import-modal
+          module="dealers"
+          title="Bulk Upload / Update Dealers (Atomic)"
+          subtitle="Upload a Template or exported Bulk Dump (.xlsx). Rows with ID update that exact dealer; rows without ID match by Code or auto-generate DLR-XXXX if Code is blank. Duplicate Code, Email, or Phone rejects the entire file."
+          (closed)="bulkModalOpen.set(false)"
+          (imported)="onBulkImported($event)"
+        />
+      }
     </section>
   `,
 })
@@ -372,12 +423,14 @@ export class AdminDealersComponent implements OnInit {
 
   readonly formModalOpen = signal<boolean>(false);
   readonly editingDealer = signal<DealerRecord | null>(null);
+  readonly bulkModalOpen = signal<boolean>(false);
 
   readonly regionAlias = computed<string>(() =>
     resolveGroupAlias(this.groupSettings(), 'REGION'),
   );
 
   readonly dealerForm = new FormGroup({
+    code: new FormControl('', { nonNullable: true, validators: [Validators.maxLength(64)] }),
     name: new FormControl('', {
       nonNullable: true,
       validators: [Validators.required, Validators.minLength(2), Validators.maxLength(140)],
@@ -458,6 +511,7 @@ export class AdminDealersComponent implements OnInit {
   openFormModal(dealer: DealerRecord | null): void {
     this.editingDealer.set(dealer);
     this.dealerForm.reset({
+      code: dealer?.code ?? '',
       name: dealer?.name ?? '',
       companyName: dealer?.companyName ?? '',
       businessType: dealer?.businessType ?? '',
@@ -488,12 +542,13 @@ export class AdminDealersComponent implements OnInit {
     const editing = this.editingDealer();
 
     const payload = {
+      code: raw.code.trim() || undefined,
       name: raw.name.trim(),
       companyName: raw.companyName.trim() || undefined,
       businessType: raw.businessType.trim() || undefined,
       customerType: raw.customerType.trim() || undefined,
-      email: raw.email.trim() || undefined,
-      phone: raw.phone.trim() || undefined,
+      email: raw.email.trim() || null,
+      phone: raw.phone.trim() || null,
       address: raw.address.trim(),
       regionId: raw.regionId,
     };
@@ -503,14 +558,12 @@ export class AdminDealersComponent implements OnInit {
         const updated = await firstValueFrom(
           this.masterDataApi.updateDealer(editing.id, payload),
         );
-        this.successMessage.set(`Updated dealer ${updated.dealerCode}.`);
+        this.successMessage.set(`Updated dealer ${updated.code}.`);
       } else {
         const created = await firstValueFrom(
           this.masterDataApi.createDealer(payload),
         );
-        this.successMessage.set(
-          `Created dealer ${created.name} (${created.dealerCode}).`,
-        );
+        this.successMessage.set(`Created dealer ${created.name} (${created.code}).`);
       }
       this.closeFormModal();
       await this.loadDealers();
@@ -525,11 +578,40 @@ export class AdminDealersComponent implements OnInit {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.masterDataApi.deleteDealer(dealer.id));
-      this.successMessage.set(`Deleted dealer ${dealer.dealerCode}.`);
+      this.successMessage.set(`Deleted dealer ${dealer.code}.`);
       await this.loadDealers();
     } catch (err) {
       this.errorMessage.set(this.extractMessage(err, 'Failed to delete dealer'));
     }
+  }
+
+  async onDownloadFile(kind: 'template' | 'dump'): Promise<void> {
+    this.errorMessage.set(null);
+    try {
+      const blob = await firstValueFrom(
+        kind === 'template'
+          ? this.masterDataApi.downloadTemplate('dealers')
+          : this.masterDataApi.downloadDump('dealers'),
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        kind === 'template'
+          ? 'revlog-dealers-template.xlsx'
+          : 'revlog-dealers-dump.xlsx';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      this.errorMessage.set(this.extractMessage(err, 'Unable to download Excel file'));
+    }
+  }
+
+  onBulkImported(res: BulkImportResultDto): void {
+    this.successMessage.set(
+      `Bulk dealers import complete: ${res.insertedCount} created, ${res.updatedCount} updated.`,
+    );
+    void this.loadDealers();
   }
 
   private extractMessage(err: unknown, fallback: string): string {

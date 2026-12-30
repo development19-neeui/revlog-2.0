@@ -56,6 +56,12 @@ export class AuthService {
 
   readonly isAuthenticated = computed<boolean>(() => Boolean(this.sessionSignal()));
   readonly isSuperAdmin = computed<boolean>(() => Boolean(this.meSignal()?.isSuperAdmin));
+  readonly isBrandAdmin = computed<boolean>(() => {
+    const profile = this.meSignal();
+    return Boolean(
+      profile?.isBrandAdmin || profile?.appUser?.userType === 'BRAND_ADMIN',
+    );
+  });
 
   readonly isReadOnlyBrandView = computed<boolean>(() => {
     const profile = this.meSignal();
@@ -204,7 +210,7 @@ export class AuthService {
     if (profile?.isSuperAdmin) {
       return this.selectedBrandSignal() ? '/admin/users' : '/admin/super';
     }
-    if (profile?.appUser?.userType === 'BRAND_ADMIN') {
+    if (this.isBrandAdmin()) {
       return '/admin/users';
     }
     return '/tracker';

@@ -98,6 +98,7 @@ describe('authGuard & adminSurfaceGuard', () => {
       authUserId: 'auth-t-1',
       email: 'carrier@logistics.com',
       isSuperAdmin: false,
+      isBrandAdmin: false,
       isReadOnlyBrandView: false,
       activeBrandId: '11111111-1111-4111-8111-111111111111',
       activeBrandName: 'Bansa Tools',
@@ -137,5 +138,54 @@ describe('authGuard & adminSurfaceGuard', () => {
 
     expect(result instanceof UrlTree).toBe(true);
     expect((result as UrlTree).toString()).toBe('/tracker');
+  });
+
+  it('should allow a Co-Brand Admin (BUSINESS_USER with isBrandAdmin=true) through adminSurfaceGuard', async () => {
+    const coAdminMe: AuthMeResponse = {
+      authUserId: 'auth-co-1',
+      email: 'coadmin@bansa.com',
+      isSuperAdmin: false,
+      isBrandAdmin: true,
+      isReadOnlyBrandView: false,
+      activeBrandId: '11111111-1111-4111-8111-111111111111',
+      activeBrandName: 'Bansa Tools',
+      appUser: {
+        id: 'u-co-1',
+        authUserId: 'auth-co-1',
+        legacyMongoId: null,
+        email: 'coadmin@bansa.com',
+        fullName: 'Priya Menon',
+        phone: '+919876543210',
+        userType: 'BUSINESS_USER',
+        createdAt: '2026-01-03T00:00:00.000Z',
+      },
+      memberships: [],
+      roles: ['GENERAL', 'APPROVER'],
+      needsOnboarding: false,
+    };
+
+    const authServiceMock = {
+      initialize: vi.fn().mockResolvedValue(undefined),
+      isAuthenticated: vi.fn().mockReturnValue(true),
+      blockingAccountState: vi.fn().mockReturnValue(null),
+      isSuperAdmin: vi.fn().mockReturnValue(false),
+      me: vi.fn().mockReturnValue(coAdminMe),
+    };
+
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: authServiceMock },
+      ],
+    });
+
+    const result = await TestBed.runInInjectionContext(() =>
+      adminSurfaceGuard(
+        mockRoute,
+        { url: '/admin/products' } as RouterStateSnapshot,
+      ),
+    );
+
+    expect(result).toBe(true);
   });
 });

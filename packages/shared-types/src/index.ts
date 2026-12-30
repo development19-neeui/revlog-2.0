@@ -35,6 +35,19 @@ export const ROLE_DISPLAY_LABELS: Record<RoleKey, string> = {
 
 export type ThemeMode = 'light' | 'dark';
 
+export interface BulkImportErrorDto {
+  rowNumber: number;
+  column: string;
+  value: string;
+  message: string;
+}
+
+export interface BulkImportResultDto {
+  insertedCount: number;
+  updatedCount: number;
+  totalProcessed: number;
+}
+
 export interface ApiSuccessEnvelope<T, M = Record<string, unknown>> {
   success: true;
   data: T;
@@ -43,11 +56,14 @@ export interface ApiSuccessEnvelope<T, M = Record<string, unknown>> {
 
 export interface ApiErrorEnvelope {
   success: false;
+  message?: string | string[];
+  errors?: BulkImportErrorDto[];
   error: {
     statusCode: number;
     message: string | string[];
     code?: string;
     meta?: Record<string, unknown>;
+    errors?: BulkImportErrorDto[];
     timestamp: string;
     path: string;
   };
@@ -72,12 +88,20 @@ export interface UserBrandMembershipSummary {
   brandStatusRemarks?: string | null;
   membershipStatus: MembershipStatus;
   roles: RoleKey[];
+  isBrandAdmin: boolean;
+  isBrandOwner?: boolean;
+  code?: string | null;
+  regionId?: string | null;
+  department?: string | null;
+  function?: string | null;
+  designation?: string | null;
 }
 
 export interface AuthMeResponse {
   authUserId: string;
   email: string;
   isSuperAdmin: boolean;
+  isBrandAdmin: boolean;
   isReadOnlyBrandView: boolean;
   activeBrandId: string | null;
   activeBrandName?: string | null;
@@ -97,6 +121,11 @@ export interface ApprovedBrandOption {
   id: string;
   name: string;
   location: string | null;
+}
+
+export interface OnboardingBrandRegionsResponse {
+  regionAlias: string;
+  regions: Array<{ id: string; label: string }>;
 }
 
 export interface BrandLogoSignedUploadResponse {
@@ -142,13 +171,22 @@ export interface BrandBusinessUserRecord {
   email: string;
   fullName: string;
   phone: string | null;
+  userType: UserType;
   membershipStatus: MembershipStatus;
   roles: RoleKey[];
+  isBrandAdmin: boolean;
+  isBrandOwner: boolean;
+  code: string | null;
+  regionId: string | null;
+  regionLabel: string | null;
+  department: string | null;
+  function: string | null;
+  designation: string | null;
   joinedAt: string;
 }
 
 // ----------------------------------------------------------------------------
-// Step 3 & Step 3A: Custom Metadata (9 Groups + UUID FKs) & Master Data Types
+// Step 3, 3A & 3B: Custom Metadata (9 Groups + UUID FKs) & Master Data Types
 // ----------------------------------------------------------------------------
 
 export const METADATA_KEYS = [
@@ -211,12 +249,14 @@ export interface CustomMetadataRecord {
   updatedAt: string;
 }
 
-/** LP-08: Intentionally omits any unit_price field. Metadata linked via UUIDs. */
 export interface ProductRecord {
   id: string;
   brandId: string;
-  sku: string;
+  code: string;
   name: string;
+  description: string | null;
+  price: number;
+  status: boolean;
   productTypeId: string | null;
   productTypeLabel: string | null;
   productGroupId: string | null;
@@ -236,38 +276,10 @@ export interface PaginatedResult<T> {
   limit: number;
 }
 
-export interface BulkProductRowError {
-  rowNumber: number;
-  sku: string;
-  name: string;
-  errors: string[];
-}
-
-export interface BulkProductRowPreview {
-  rowNumber: number;
-  sku: string;
-  name: string;
-  productTypeLabel: string | null;
-  productGroupLabel: string | null;
-  productCategoryLabel: string | null;
-  isValid: boolean;
-  errors: string[];
-}
-
-export interface BulkProductUpsertResponse {
-  dryRun: boolean;
-  totalRows: number;
-  validCount: number;
-  upsertedCount: number;
-  errorCount: number;
-  rows: BulkProductRowPreview[];
-  errors: BulkProductRowError[];
-}
-
 export interface DealerRecord {
   id: string;
   brandId: string;
-  dealerCode: string;
+  code: string;
   name: string;
   companyName: string | null;
   businessType: string | null;
@@ -290,6 +302,7 @@ export interface TransporterRegionSummary {
 export interface TransporterRecord {
   id: string;
   brandId: string;
+  code: string;
   name: string;
   regionIds: string[];
   regionLabels: TransporterRegionSummary[];

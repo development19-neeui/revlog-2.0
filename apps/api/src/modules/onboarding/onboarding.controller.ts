@@ -1,7 +1,16 @@
-import { Body, Controller, Get, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import type {
   ApprovedBrandOption,
   BrandLogoSignedUploadResponse,
+  OnboardingBrandRegionsResponse,
   OnboardingResultResponse,
 } from '@revlog/shared-types';
 import { CurrentAuth } from '../../common/decorators/auth.decorators';
@@ -23,6 +32,13 @@ export class OnboardingController {
   @Get('brands')
   listApprovedBrands(): Promise<ApprovedBrandOption[]> {
     return this.onboardingService.listApprovedBrands();
+  }
+
+  @Get('brands/:brandId/regions')
+  listBrandRegions(
+    @Param('brandId', ParseUUIDPipe) brandId: string,
+  ): Promise<OnboardingBrandRegionsResponse> {
+    return this.onboardingService.listApprovedBrandRegions(brandId);
   }
 
   @Post('brand-logo/signed-url')

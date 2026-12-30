@@ -839,5 +839,20 @@ export class MetadataService {
         return count ?? 0;
       },
     });
+
+    this.registerDependencyChecker({
+      source: 'userBrandMemberships',
+      countReferences: async (supabase, brandId, metadataId) => {
+        const { count, error } = await supabase
+          .from('user_brand_memberships')
+          .select('id', { count: 'exact', head: true })
+          .eq('brand_id', brandId)
+          .eq('region_id', metadataId);
+        if (error) {
+          throw new BadRequestException(error.message);
+        }
+        return count ?? 0;
+      },
+    });
   }
 }

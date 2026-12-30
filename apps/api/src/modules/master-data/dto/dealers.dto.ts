@@ -5,9 +5,15 @@ import {
   IsUUID,
   MaxLength,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateDealerDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  code?: string;
+
   @IsString()
   @MinLength(2)
   @MaxLength(140)
@@ -29,6 +35,7 @@ export class CreateDealerDto {
   customerType?: string;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined && v !== '')
   @IsEmail()
   @MaxLength(160)
   email?: string;
@@ -48,6 +55,12 @@ export class CreateDealerDto {
 }
 
 export class UpdateDealerDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  code?: string;
+
   @IsOptional()
   @IsString()
   @MinLength(2)
@@ -70,14 +83,15 @@ export class UpdateDealerDto {
   customerType?: string;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== undefined && v !== '')
   @IsEmail()
   @MaxLength(160)
-  email?: string;
+  email?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(32)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsString()

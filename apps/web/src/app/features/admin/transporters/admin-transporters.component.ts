@@ -16,6 +16,7 @@ import {
 } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import type {
+  BulkImportResultDto,
   CustomMetadataRecord,
   MetadataGroupSettingDto,
   TransporterRecord,
@@ -23,9 +24,11 @@ import type {
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { BulkImportModalComponent } from '../../../shared/components/bulk-import-modal/bulk-import-modal.component';
 import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 export interface TransporterFormModel {
+  code: FormControl<string>;
   name: FormControl<string>;
   email: FormControl<string>;
   phone: FormControl<string>;
@@ -34,6 +37,10 @@ export interface TransporterFormModel {
 
 export function createTransporterForm(): FormGroup<TransporterFormModel> {
   return new FormGroup<TransporterFormModel>({
+    code: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.maxLength(64)],
+    }),
     name: new FormControl('', {
       nonNullable: true,
       validators: [Validators.required, Validators.minLength(2), Validators.maxLength(140)],
@@ -66,7 +73,7 @@ export function toggleRegionSelection(
 @Component({
   selector: 'app-admin-transporters',
   standalone: true,
-  imports: [ReactiveFormsModule, FormsModule, RouterLink],
+  imports: [ReactiveFormsModule, FormsModule, RouterLink, BulkImportModalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -76,24 +83,59 @@ export function toggleRegionSelection(
             Multi-Region Transporters
           </h1>
           <p class="mt-1 text-body-md text-secondary">
-            Onboard logistics carriers mapped to multiple UUID-backed
-            {{ regionAlias() }}. Saving a transporter automatically provisions Google
-            Sign-In access across one or multiple brands.
+            Onboard carriers with optional manual or auto-generated Codes
+            (<span class="font-mono">TRN-XXXX</span>), unique Email & Phone per brand,
+            multi-{{ regionAlias() }} mapping, and atomic Excel Bulk Upload / Dump updates.
           </p>
         </div>
 
-        @if (!authService.isReadOnlyBrandView()) {
+        <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            (click)="openFormModal(null)"
-            class="rl-btn-primary"
+            (click)="onDownloadFile('template')"
+            class="rl-btn-secondary"
           >
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              add
+              download
             </span>
-            <span>Add Transporter</span>
+            <span>Download Template</span>
           </button>
-        }
+
+          <button
+            type="button"
+            (click)="onDownloadFile('dump')"
+            class="rl-btn-secondary"
+          >
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+              table_view
+            </span>
+            <span>Download Bulk Dump</span>
+          </button>
+
+          @if (!authService.isReadOnlyBrandView()) {
+            <button
+              type="button"
+              (click)="bulkModalOpen.set(true)"
+              class="rl-btn-secondary"
+            >
+              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                upload_file
+              </span>
+              <span>Bulk Upload / Update</span>
+            </button>
+
+            <button
+              type="button"
+              (click)="openFormModal(null)"
+              class="rl-btn-primary"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                add
+              </span>
+              <span>Add Transporter</span>
+            </button>
+          }
+        </div>
       </div>
 
       <!-- Search & Region UUID Filter -->
@@ -111,7 +153,7 @@ export function toggleRegionSelection(
               aria-label="Search transporters"
               [ngModel]="searchQuery()"
               (ngModelChange)="onSearchChange($event)"
-              placeholder="Search carrier name or email..."
+              placeholder="Search code, carrier name, or email..."
               class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
             />
           </div>
@@ -161,6 +203,7 @@ export function toggleRegionSelection(
         <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
+              <th class="rl-th">Code</th>
               <th class="rl-th">Transporter Name</th>
               <th class="rl-th">Google Sign-In Email & Phone</th>
               <th class="rl-th">Served {{ regionAlias() }}</th>
@@ -173,6 +216,11 @@ export function toggleRegionSelection(
           <tbody class="divide-y divide-border">
             @for (carrier of transporters(); track carrier.id) {
               <tr class="transition-colors duration-state hover:bg-elevated/60">
+                <td class="rl-td">
+                  <span class="rl-badge-info font-mono text-mono-sm">
+                    {{ carrier.code }}
+                  </span>
+                </td>
                 <td class="rl-td font-display text-title-md text-primary">
                   {{ carrier.name }}
                 </td>
@@ -185,7 +233,7 @@ export function toggleRegionSelection(
                 <td class="rl-td">
                   <div class="flex flex-wrap gap-1.5">
                     @for (reg of carrier.regionLabels; track reg.id) {
-                      <span class="rl-badge-info">{{ reg.label }}</span>
+                      <span class="rl-badge-neutral">{{ reg.label }}</span>
                     } @empty {
                       <span class="text-body-sm text-muted">No {{ regionAlias() }}</span>
                     }
@@ -218,7 +266,7 @@ export function toggleRegionSelection(
             } @empty {
               <tr>
                 <td
-                  [attr.colspan]="authService.isReadOnlyBrandView() ? 4 : 5"
+                  [attr.colspan]="authService.isReadOnlyBrandView() ? 5 : 6"
                   class="px-4 py-12 text-center text-body-md text-muted"
                 >
                   {{ loading() ? 'Loading transporters...' : 'No transporters found.' }}
@@ -253,6 +301,19 @@ export function toggleRegionSelection(
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
+                <label for="trCode" class="rl-label">
+                  Code {{ editingTransporter() ? '*' : '(Blank = Auto TRN-XXXX)' }}
+                </label>
+                <input
+                  id="trCode"
+                  type="text"
+                  formControlName="code"
+                  placeholder="Auto-generated if blank"
+                  class="rl-input mt-1.5 font-mono"
+                />
+              </div>
+
+              <div>
                 <label for="trName" class="rl-label">Carrier Name *</label>
                 <input
                   id="trName"
@@ -260,6 +321,19 @@ export function toggleRegionSelection(
                   formControlName="name"
                   placeholder="e.g., Blue Dart Express"
                   class="rl-input mt-1.5"
+                />
+              </div>
+            </div>
+
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label for="trEmail" class="rl-label">Google Sign-In Email *</label>
+                <input
+                  id="trEmail"
+                  type="email"
+                  formControlName="email"
+                  placeholder="dispatch@carrier.com"
+                  class="rl-input mt-1.5 font-mono"
                 />
               </div>
 
@@ -273,17 +347,6 @@ export function toggleRegionSelection(
                   class="rl-input mt-1.5 font-mono"
                 />
               </div>
-            </div>
-
-            <div>
-              <label for="trEmail" class="rl-label">Google Sign-In Email *</label>
-              <input
-                id="trEmail"
-                type="email"
-                formControlName="email"
-                placeholder="dispatch@carrier.com"
-                class="rl-input mt-1.5 font-mono"
-              />
             </div>
 
             <!-- Multi-Select Region UUID Chips -->
@@ -365,6 +428,17 @@ export function toggleRegionSelection(
           </form>
         </div>
       }
+
+      @if (bulkModalOpen()) {
+        <app-bulk-import-modal
+          module="transporters"
+          title="Bulk Upload / Update Transporters (Atomic)"
+          subtitle="Upload a Template or exported Bulk Dump (.xlsx). All valid carriers are saved and provisioned for Google Sign-In in one atomic transaction."
+          hint="Enter comma-separated region names matching the Valid Regions tab"
+          (closed)="bulkModalOpen.set(false)"
+          (imported)="onBulkImported($event)"
+        />
+      }
     </section>
   `,
 })
@@ -386,6 +460,7 @@ export class AdminTransportersComponent implements OnInit {
   readonly formModalOpen = signal<boolean>(false);
   readonly editingTransporter = signal<TransporterRecord | null>(null);
   readonly transporterForm = createTransporterForm();
+  readonly bulkModalOpen = signal<boolean>(false);
 
   readonly regionAlias = computed<string>(() =>
     resolveGroupAlias(this.groupSettings(), 'REGION'),
@@ -464,6 +539,7 @@ export class AdminTransportersComponent implements OnInit {
     this.editingTransporter.set(carrier);
     this.selectedRegionIds.set(carrier ? [...carrier.regionIds] : []);
     this.transporterForm.reset({
+      code: carrier?.code ?? '',
       name: carrier?.name ?? '',
       email: carrier?.email ?? '',
       phone: carrier?.phone ?? '',
@@ -493,9 +569,10 @@ export class AdminTransportersComponent implements OnInit {
     const raw = this.transporterForm.getRawValue();
     const editing = this.editingTransporter();
     const payload = {
+      code: raw.code.trim() || undefined,
       name: raw.name.trim(),
       email: raw.email.trim().toLowerCase(),
-      phone: raw.phone.trim() || undefined,
+      phone: raw.phone.trim() || null,
       regionIds: this.selectedRegionIds(),
       requirements: raw.vehicleNotes.trim()
         ? { notes: raw.vehicleNotes.trim() }
@@ -504,14 +581,16 @@ export class AdminTransportersComponent implements OnInit {
 
     try {
       if (editing) {
-        await firstValueFrom(
+        const updated = await firstValueFrom(
           this.masterDataApi.updateTransporter(editing.id, payload),
         );
-        this.successMessage.set(`Updated transporter "${payload.name}".`);
+        this.successMessage.set(`Updated transporter ${updated.code}.`);
       } else {
-        await firstValueFrom(this.masterDataApi.createTransporter(payload));
+        const created = await firstValueFrom(
+          this.masterDataApi.createTransporter(payload),
+        );
         this.successMessage.set(
-          `Created transporter "${payload.name}" and provisioned Google Sign-In access.`,
+          `Created transporter "${created.name}" (${created.code}) and provisioned Google Sign-In access.`,
         );
       }
       this.closeFormModal();
@@ -527,11 +606,40 @@ export class AdminTransportersComponent implements OnInit {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.masterDataApi.deleteTransporter(carrier.id));
-      this.successMessage.set(`Deleted transporter "${carrier.name}".`);
+      this.successMessage.set(`Deleted transporter ${carrier.code}.`);
       await this.loadTransporters();
     } catch (err) {
       this.errorMessage.set(this.extractMessage(err, 'Failed to delete transporter'));
     }
+  }
+
+  async onDownloadFile(kind: 'template' | 'dump'): Promise<void> {
+    this.errorMessage.set(null);
+    try {
+      const blob = await firstValueFrom(
+        kind === 'template'
+          ? this.masterDataApi.downloadTemplate('transporters')
+          : this.masterDataApi.downloadDump('transporters'),
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download =
+        kind === 'template'
+          ? 'revlog-transporters-template.xlsx'
+          : 'revlog-transporters-dump.xlsx';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      this.errorMessage.set(this.extractMessage(err, 'Unable to download Excel file'));
+    }
+  }
+
+  onBulkImported(res: BulkImportResultDto): void {
+    this.successMessage.set(
+      `Bulk transporters import complete: ${res.insertedCount} created, ${res.updatedCount} updated.`,
+    );
+    void this.loadTransporters();
   }
 
   private extractMessage(err: unknown, fallback: string): string {
