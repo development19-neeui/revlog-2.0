@@ -10,6 +10,24 @@ import { ApiService } from './api.service';
 export interface DecideBusinessUserPayload {
   status: 'APPROVED' | 'REJECTED';
   roles?: RoleKey[];
+  is_brand_admin?: boolean;
+  code?: string;
+  regionId?: string | null;
+  department?: string;
+  function?: string;
+  designation?: string;
+}
+
+export interface UpdateBrandUserPayload {
+  roles?: RoleKey[];
+  is_brand_admin?: boolean;
+  code?: string;
+  regionId?: string | null;
+  department?: string;
+  function?: string;
+  designation?: string;
+  fullName?: string;
+  phone?: string;
 }
 
 @Injectable({
@@ -35,10 +53,21 @@ export class BrandUsersApiService {
   updateRoles(
     userId: string,
     roles: RoleKey[],
+    is_brand_admin?: boolean,
   ): Observable<BrandBusinessUserRecord> {
-    return this.api.put<BrandBusinessUserRecord, { roles: RoleKey[] }>(
-      `/admin/users/${userId}/roles`,
-      { roles },
+    return this.api.put<
+      BrandBusinessUserRecord,
+      { roles: RoleKey[]; is_brand_admin?: boolean }
+    >(`/admin/users/${userId}/roles`, { roles, is_brand_admin });
+  }
+
+  updateUser(
+    userId: string,
+    payload: UpdateBrandUserPayload,
+  ): Observable<BrandBusinessUserRecord> {
+    return this.api.patch<BrandBusinessUserRecord, UpdateBrandUserPayload>(
+      `/admin/users/${userId}`,
+      payload,
     );
   }
 }

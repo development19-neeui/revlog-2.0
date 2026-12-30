@@ -5,23 +5,34 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type {
-  BulkProductRowError,
-  BulkProductRowPreview,
-  BulkProductUpsertResponse,
+  BulkImportErrorDto,
+  BulkImportResultDto,
   PaginatedResult,
   ProductRecord,
 } from '@revlog/shared-types';
 import * as ExcelJS from 'exceljs';
-import * as XLSX from 'xlsx';
 import { RequestSupabaseService } from '../../database/supabase-user-client.factory';
+import {
+  buildMetadataNameLookup,
+  isValidUuid,
+  matchMetadataByLabel,
+  normalizeSheetRowKeys,
+  parseSpreadsheetRows,
+  readCellString,
+  styleHeaderRow,
+  throwBulkValidationFailure,
+} from './bulk-excel.util';
 import type { CreateProductDto, UpdateProductDto } from './dto/products.dto';
-import { MetadataService, normalizeMetadataCanonical } from './metadata.service';
+import { MetadataService } from './metadata.service';
 
 interface ProductRow {
   id: string;
   brand_id: string;
-  sku: string;
+  code: string;
   name: string;
+  description: string | null;
+  price: number | string;
+  status: boolean;
   product_type_id: string | null;
   product_group_id: string | null;
   product_category_id: string | null;
@@ -31,15 +42,18 @@ interface ProductRow {
   updated_at: string;
 }
 
-const MAX_BULK_ROWS = 2000;
-
 export const PRODUCT_TEMPLATE_HEADERS = [
-  'SKU',
+  'Code',
   'Name',
+  'Description',
   'Product Type',
   'Product Group',
   'Product Category',
+  'Price',
+  'Status',
 ] as const;
+
+export const PRODUCT_DUMP_HEADERS = ['ID', ...PRODUCT_TEMPLATE_HEADERS] as const;
 
 @Injectable()
 export class ProductsService {
@@ -53,6 +67,7 @@ export class ProductsService {
     search?: string,
     page = 1,
     limit = 25,
+    onlyActive?: boolean,
   ): Promise<PaginatedResult<ProductRecord>> {
     const safePage = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
     const safeLimit =
@@ -68,10 +83,16 @@ export class ProductsService {
       .order('updated_at', { ascending: false })
       .range(from, to);
 
+    if (onlyActive) {
+      query = query.eq('status', true);
+    }
+
     const trimmedSearch = search?.trim();
     if (trimmedSearch) {
       const escaped = trimmedSearch.replace(/[%_,]/g, '');
-      query = query.or(`sku.ilike.%${escaped}%,name.ilike.%${escaped}%`);
+      query = query.or(
+        `code.ilike.%${escaped}%,name.ilike.%${escaped}%,description.ilike.%${escaped}%`,
+      );
     }
 
     const { data, count, error } = await query.returns<ProductRow[]>();
@@ -79,9 +100,7 @@ export class ProductsService {
       throw new BadRequestException(`Failed to fetch products: ${error.message}`);
     }
 
-    const rows = data ?? [];
-    const items = await this.enrichMetadataLabels(brandId, rows);
-
+    const items = await this.enrichMetadataLabels(brandId, data ?? []);
     return {
       items,
       total: count ?? 0,
@@ -91,10 +110,15 @@ export class ProductsService {
   }
 
   async create(brandId: string, dto: CreateProductDto): Promise<ProductRecord> {
-    const sku = dto.sku.trim();
+    const code = dto.code.trim();
     const name = dto.name.trim();
-    if (!sku || !name) {
-      throw new BadRequestException('SKU and Name are required');
+    if (!code || !name) {
+      throw new BadRequestException('Code and Name are required');
+    }
+
+    const price = dto.price ?? 0;
+    if (!Number.isFinite(price) || price < 0) {
+      throw new BadRequestException('Price must be a valid number >= 0');
     }
 
     const [productTypeId, productGroupId, productCategoryId] = await Promise.all([
@@ -120,8 +144,11 @@ export class ProductsService {
       .from('products')
       .insert({
         brand_id: brandId,
-        sku,
+        code,
         name,
+        description: dto.description?.trim() || null,
+        price,
+        status: dto.status ?? true,
         product_type_id: productTypeId,
         product_group_id: productGroupId,
         product_category_id: productCategoryId,
@@ -132,7 +159,7 @@ export class ProductsService {
 
     if (error) {
       if (error.code === '23505') {
-        throw new ConflictException(`Product with SKU "${sku}" already exists`);
+        throw new ConflictException(`Product with Code "${code}" already exists`);
       }
       throw new BadRequestException(`Failed to create product: ${error.message}`);
     }
@@ -150,12 +177,12 @@ export class ProductsService {
       updated_at: new Date().toISOString(),
     };
 
-    if (dto.sku !== undefined) {
-      const sku = dto.sku.trim();
-      if (!sku) {
-        throw new BadRequestException('SKU cannot be blank');
+    if (dto.code !== undefined) {
+      const code = dto.code.trim();
+      if (!code) {
+        throw new BadRequestException('Code cannot be blank');
       }
-      updatePayload['sku'] = sku;
+      updatePayload['code'] = code;
     }
     if (dto.name !== undefined) {
       const name = dto.name.trim();
@@ -163,6 +190,18 @@ export class ProductsService {
         throw new BadRequestException('Name cannot be blank');
       }
       updatePayload['name'] = name;
+    }
+    if (dto.description !== undefined) {
+      updatePayload['description'] = dto.description?.trim() || null;
+    }
+    if (dto.price !== undefined) {
+      if (!Number.isFinite(dto.price) || dto.price < 0) {
+        throw new BadRequestException('Price must be a valid number >= 0');
+      }
+      updatePayload['price'] = dto.price;
+    }
+    if (dto.status !== undefined) {
+      updatePayload['status'] = dto.status;
     }
     if (dto.productTypeId !== undefined) {
       updatePayload['product_type_id'] = dto.productTypeId
@@ -212,7 +251,7 @@ export class ProductsService {
 
     if (error) {
       if (error.code === '23505') {
-        throw new ConflictException('Another product with this SKU already exists');
+        throw new ConflictException('Another product with this Code already exists');
       }
       throw new BadRequestException(`Failed to update product: ${error.message}`);
     }
@@ -244,13 +283,18 @@ export class ProductsService {
     return { deleted: true, id: data.id };
   }
 
-  /**
-   * Generates an `.xlsx` workbook via `exceljs` with:
-   * - Sheet 1 (`Products`): `SKU`, `Name`, `Product Type`, `Product Group`, `Product Category` (no pricing — LP-08)
-   * - Sheet 2 (`_Lookups`, hidden): dynamic active `PRODUCT_TYPE`, `PRODUCT_GROUP`, `PRODUCT_CATEGORY` values
-   * - Excel list Data Validation dropdowns on Columns C, D, and E (rows 2..1000).
-   */
   async generateTemplateWorkbook(brandId: string): Promise<Buffer> {
+    return this.buildProductsWorkbook(brandId, false);
+  }
+
+  async generateDumpWorkbook(brandId: string): Promise<Buffer> {
+    return this.buildProductsWorkbook(brandId, true);
+  }
+
+  private async buildProductsWorkbook(
+    brandId: string,
+    includeDumpRows: boolean,
+  ): Promise<Buffer> {
     const [types, groups, categories] = await Promise.all([
       this.metadataService.getActiveItemsByKey(brandId, 'PRODUCT_TYPE'),
       this.metadataService.getActiveItemsByKey(brandId, 'PRODUCT_GROUP'),
@@ -261,65 +305,125 @@ export class ProductsService {
     workbook.creator = 'RevLog 2.0';
     workbook.created = new Date();
 
-    const productsSheet = workbook.addWorksheet('Products');
-    productsSheet.columns = [
-      { header: 'SKU', key: 'sku', width: 22 },
-      { header: 'Name', key: 'name', width: 38 },
-      { header: 'Product Type', key: 'productType', width: 24 },
-      { header: 'Product Group', key: 'productGroup', width: 24 },
-      { header: 'Product Category', key: 'productCategory', width: 26 },
-    ];
-    productsSheet.getRow(1).font = { bold: true };
+    const sheet = workbook.addWorksheet('Products');
+    if (includeDumpRows) {
+      sheet.columns = [
+        { header: 'ID', key: 'id', width: 38 },
+        { header: 'Code', key: 'code', width: 20 },
+        { header: 'Name', key: 'name', width: 36 },
+        { header: 'Description', key: 'description', width: 32 },
+        { header: 'Product Type', key: 'productType', width: 22 },
+        { header: 'Product Group', key: 'productGroup', width: 22 },
+        { header: 'Product Category', key: 'productCategory', width: 24 },
+        { header: 'Price', key: 'price', width: 14 },
+        { header: 'Status', key: 'status', width: 14 },
+      ];
 
-    productsSheet.addRow({
-      sku: 'PT-DRL-18V',
-      name: '18V Brushless Cordless Drill',
-      productType: types[0]?.metaValue ?? '',
-      productGroup: groups[0]?.metaValue ?? '',
-      productCategory: categories[0]?.metaValue ?? '',
-    });
+      const supabase = this.requestSupabase.getClient();
+      const { data: rows, error } = await supabase
+        .from('products')
+        .select('*')
+        .eq('brand_id', brandId)
+        .order('code', { ascending: true })
+        .returns<ProductRow[]>();
+
+      if (error) {
+        throw new BadRequestException(`Failed to export product dump: ${error.message}`);
+      }
+
+      const enriched = await this.enrichMetadataLabels(brandId, rows ?? []);
+      for (const p of enriched) {
+        sheet.addRow({
+          id: p.id,
+          code: p.code,
+          name: p.name,
+          description: p.description ?? '',
+          productType: p.productTypeLabel ?? '',
+          productGroup: p.productGroupLabel ?? '',
+          productCategory: p.productCategoryLabel ?? '',
+          price: p.price,
+          status: p.status ? 'Active' : 'Inactive',
+        });
+      }
+    } else {
+      sheet.columns = [
+        { header: 'Code', key: 'code', width: 20 },
+        { header: 'Name', key: 'name', width: 36 },
+        { header: 'Description', key: 'description', width: 32 },
+        { header: 'Product Type', key: 'productType', width: 22 },
+        { header: 'Product Group', key: 'productGroup', width: 22 },
+        { header: 'Product Category', key: 'productCategory', width: 24 },
+        { header: 'Price', key: 'price', width: 14 },
+        { header: 'Status', key: 'status', width: 14 },
+      ];
+      sheet.addRow({
+        code: 'PT-DRL-18V',
+        name: '18V Brushless Cordless Drill',
+        description: 'Heavy-duty cordless drill driver',
+        productType: types[0]?.metaValue ?? '',
+        productGroup: groups[0]?.metaValue ?? '',
+        productCategory: categories[0]?.metaValue ?? '',
+        price: 4500,
+        status: 'Active',
+      });
+    }
+
+    styleHeaderRow(sheet, includeDumpRows);
 
     const lookupsSheet = workbook.addWorksheet('_Lookups', { state: 'hidden' });
-    const maxLen = Math.max(types.length, groups.length, categories.length, 1);
+    const statuses = ['Active', 'Inactive'];
+    const maxLen = Math.max(
+      types.length,
+      groups.length,
+      categories.length,
+      statuses.length,
+      1,
+    );
     for (let i = 0; i < maxLen; i++) {
       lookupsSheet.getRow(i + 1).values = [
         types[i]?.metaValue ?? '',
         groups[i]?.metaValue ?? '',
         categories[i]?.metaValue ?? '',
+        statuses[i] ?? '',
       ];
     }
 
+    const typeCol = includeDumpRows ? 'E' : 'D';
+    const groupCol = includeDumpRows ? 'F' : 'E';
+    const catCol = includeDumpRows ? 'G' : 'F';
+    const statusCol = includeDumpRows ? 'I' : 'H';
+
     for (let rowIdx = 2; rowIdx <= 1000; rowIdx++) {
       if (types.length > 0) {
-        productsSheet.getCell(`C${rowIdx}`).dataValidation = {
+        sheet.getCell(`${typeCol}${rowIdx}`).dataValidation = {
           type: 'list',
           allowBlank: true,
           formulae: [`'_Lookups'!$A$1:$A$${types.length}`],
           showErrorMessage: true,
-          errorTitle: 'Invalid Product Type',
-          error: 'Choose an active Product Type from the dropdown list.',
         };
       }
       if (groups.length > 0) {
-        productsSheet.getCell(`D${rowIdx}`).dataValidation = {
+        sheet.getCell(`${groupCol}${rowIdx}`).dataValidation = {
           type: 'list',
           allowBlank: true,
           formulae: [`'_Lookups'!$B$1:$B$${groups.length}`],
           showErrorMessage: true,
-          errorTitle: 'Invalid Product Group',
-          error: 'Choose an active Product Group from the dropdown list.',
         };
       }
       if (categories.length > 0) {
-        productsSheet.getCell(`E${rowIdx}`).dataValidation = {
+        sheet.getCell(`${catCol}${rowIdx}`).dataValidation = {
           type: 'list',
           allowBlank: true,
           formulae: [`'_Lookups'!$C$1:$C$${categories.length}`],
           showErrorMessage: true,
-          errorTitle: 'Invalid Product Category',
-          error: 'Choose an active Product Category from the dropdown list.',
         };
       }
+      sheet.getCell(`${statusCol}${rowIdx}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ["'_Lookups'!$D$1:$D$2"],
+        showErrorMessage: true,
+      };
     }
 
     const arrayBuffer = await workbook.xlsx.writeBuffer();
@@ -327,260 +431,288 @@ export class ProductsService {
   }
 
   /**
-   * Parses an uploaded Excel/CSV buffer, validates SKU, Name, and optional
-   * Product Type / Product Group / Product Category names against active brand metadata,
-   * maps matched names to `custom_metadata.id` UUIDs, and upserts valid rows by `(brand_id, sku)`.
+   * Strict All-or-Nothing Atomic Bulk Upload / Dump Update for Products.
+   * Validates 100% of rows upfront; if `errors.length > 0`, rejects the whole file with 400 and commits 0 rows.
    */
   async bulkUpsertFromBuffer(
     brandId: string,
     fileBuffer: Buffer,
-    dryRun = false,
-  ): Promise<BulkProductUpsertResponse> {
-    if (!fileBuffer || fileBuffer.length === 0) {
-      throw new BadRequestException('Uploaded Excel file is empty');
-    }
+  ): Promise<BulkImportResultDto> {
+    const rawRows = parseSpreadsheetRows(fileBuffer);
+    const supabase = this.requestSupabase.getClient();
 
-    let workbook: XLSX.WorkBook;
-    try {
-      workbook = XLSX.read(fileBuffer, { type: 'buffer' });
-    } catch {
-      throw new BadRequestException(
-        'Unable to parse spreadsheet. Please upload a valid .xlsx, .xls, or .csv file.',
-      );
-    }
-
-    const targetSheetName =
-      workbook.SheetNames.find((name) => name !== '_Lookups') ??
-      workbook.SheetNames[0];
-    if (!targetSheetName) {
-      throw new BadRequestException('Spreadsheet contains no worksheets');
-    }
-
-    const worksheet = workbook.Sheets[targetSheetName];
-    const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(worksheet, {
-      defval: '',
-      raw: false,
-    });
-
-    if (rawRows.length === 0) {
-      throw new BadRequestException('Spreadsheet has no product rows below the header');
-    }
-    if (rawRows.length > MAX_BULK_ROWS) {
-      throw new BadRequestException(
-        `Maximum ${MAX_BULK_ROWS} product rows allowed per bulk upload`,
-      );
-    }
-
-    const [activeTypes, activeGroups, activeCategories] = await Promise.all([
+    const [
+      { data: existingRows, error: existingErr },
+      activeTypes,
+      activeGroups,
+      activeCategories,
+    ] = await Promise.all([
+      supabase
+        .from('products')
+        .select('id, code')
+        .eq('brand_id', brandId)
+        .returns<Array<{ id: string; code: string }>>(),
       this.metadataService.getActiveItemsByKey(brandId, 'PRODUCT_TYPE'),
       this.metadataService.getActiveItemsByKey(brandId, 'PRODUCT_GROUP'),
       this.metadataService.getActiveItemsByKey(brandId, 'PRODUCT_CATEGORY'),
     ]);
 
-    const typeLookup = this.buildMetadataLookup(activeTypes);
-    const groupLookup = this.buildMetadataLookup(activeGroups);
-    const categoryLookup = this.buildMetadataLookup(activeCategories);
+    if (existingErr) {
+      throw new BadRequestException(
+        `Failed to load existing products for validation: ${existingErr.message}`,
+      );
+    }
 
-    const seenSkus = new Set<string>();
-    const previews: BulkProductRowPreview[] = [];
-    const errors: BulkProductRowError[] = [];
-    const validUpsertPayloads: Array<{
-      brand_id: string;
-      sku: string;
-      name: string;
-      product_type_id: string | null;
-      product_group_id: string | null;
-      product_category_id: string | null;
-      updated_at: string;
-    }> = [];
+    const existingById = new Map<string, { id: string; code: string }>();
+    const existingByCodeLower = new Map<string, { id: string; code: string }>();
+    for (const row of existingRows ?? []) {
+      existingById.set(row.id.toLowerCase(), row);
+      existingByCodeLower.set(row.code.trim().toLowerCase(), row);
+    }
 
-    const nowIso = new Date().toISOString();
+    const typeLookup = buildMetadataNameLookup(activeTypes);
+    const groupLookup = buildMetadataNameLookup(activeGroups);
+    const categoryLookup = buildMetadataNameLookup(activeCategories);
+
+    const seenIdsInFile = new Set<string>();
+    const seenCodesInFile = new Set<string>();
+    const errors: BulkImportErrorDto[] = [];
+    const atomicPayloads: Array<Record<string, unknown>> = [];
 
     rawRows.forEach((rawRow, idx) => {
       const rowNumber = idx + 2;
-      const normalized = this.normalizeRowKeys(rawRow);
+      const normalized = normalizeSheetRowKeys(rawRow);
 
-      const sku = this.readString(normalized, ['sku', 'productsku', 'itemcode']);
-      const name = this.readString(normalized, ['name', 'productname', 'title']);
-      const rawType = this.readString(normalized, ['producttype', 'type']);
-      const rawGroup = this.readString(normalized, ['productgroup', 'group']);
-      const rawCategory = this.readString(normalized, [
+      const rawId = readCellString(normalized, ['id']);
+      const code = readCellString(normalized, ['code', 'productcode', 'sku']);
+      const name = readCellString(normalized, ['name', 'productname', 'title']);
+      const description = readCellString(normalized, ['description', 'desc']);
+      const rawType = readCellString(normalized, ['producttype', 'type']);
+      const rawGroup = readCellString(normalized, ['productgroup', 'group']);
+      const rawCategory = readCellString(normalized, [
         'productcategory',
         'category',
       ]);
+      const rawPrice = readCellString(normalized, ['price', 'unitprice']);
+      const rawStatus = readCellString(normalized, ['status']);
 
-      const rowErrors: string[] = [];
+      let matchedTargetId: string | null = null;
 
-      if (!sku) {
-        rowErrors.push('SKU is required');
-      } else if (sku.length > 64) {
-        rowErrors.push('SKU must be 64 characters or fewer');
-      } else {
-        const lowerSku = sku.toLowerCase();
-        if (seenSkus.has(lowerSku)) {
-          rowErrors.push(`Duplicate SKU "${sku}" in uploaded sheet`);
+      if (rawId) {
+        if (!isValidUuid(rawId)) {
+          errors.push({
+            rowNumber,
+            column: 'ID',
+            value: rawId,
+            message: 'ID must be a valid UUID',
+          });
         } else {
-          seenSkus.add(lowerSku);
+          const lowerId = rawId.toLowerCase();
+          if (seenIdsInFile.has(lowerId)) {
+            errors.push({
+              rowNumber,
+              column: 'ID',
+              value: rawId,
+              message: `Duplicate ID "${rawId}" in uploaded file`,
+            });
+          } else {
+            seenIdsInFile.add(lowerId);
+            const found = existingById.get(lowerId);
+            if (!found) {
+              errors.push({
+                rowNumber,
+                column: 'ID',
+                value: rawId,
+                message: `Product ID "${rawId}" does not exist in this brand`,
+              });
+            } else {
+              matchedTargetId = found.id;
+            }
+          }
+        }
+      }
+
+      if (!code) {
+        errors.push({
+          rowNumber,
+          column: 'Code',
+          value: '',
+          message: 'Code is required',
+        });
+      } else if (code.length > 64) {
+        errors.push({
+          rowNumber,
+          column: 'Code',
+          value: code,
+          message: 'Code must be 64 characters or fewer',
+        });
+      } else {
+        const lowerCode = code.toLowerCase();
+        if (seenCodesInFile.has(lowerCode)) {
+          errors.push({
+            rowNumber,
+            column: 'Code',
+            value: code,
+            message: `Duplicate Code "${code}" in uploaded file`,
+          });
+        } else {
+          seenCodesInFile.add(lowerCode);
+          const existingCodeOwner = existingByCodeLower.get(lowerCode);
+          if (!rawId && existingCodeOwner) {
+            matchedTargetId = existingCodeOwner.id;
+          } else if (
+            rawId &&
+            existingCodeOwner &&
+            existingCodeOwner.id !== matchedTargetId
+          ) {
+            errors.push({
+              rowNumber,
+              column: 'Code',
+              value: code,
+              message: `Code "${code}" already belongs to another product`,
+            });
+          }
         }
       }
 
       if (!name) {
-        rowErrors.push('Name is required');
+        errors.push({
+          rowNumber,
+          column: 'Name',
+          value: '',
+          message: 'Name is required',
+        });
       } else if (name.length > 200) {
-        rowErrors.push('Name must be 200 characters or fewer');
+        errors.push({
+          rowNumber,
+          column: 'Name',
+          value: name,
+          message: 'Name must be 200 characters or fewer',
+        });
+      }
+
+      if (description.length > 1000) {
+        errors.push({
+          rowNumber,
+          column: 'Description',
+          value: description.slice(0, 40),
+          message: 'Description must be 1000 characters or fewer',
+        });
+      }
+
+      let price = 0;
+      if (rawPrice !== '') {
+        const parsedPrice = Number(rawPrice.replace(/,/g, ''));
+        if (!Number.isFinite(parsedPrice) || parsedPrice < 0) {
+          errors.push({
+            rowNumber,
+            column: 'Price',
+            value: rawPrice,
+            message: 'Price must be a valid number >= 0',
+          });
+        } else {
+          price = Math.round(parsedPrice * 100) / 100;
+        }
+      }
+
+      let status = true;
+      if (rawStatus !== '') {
+        const lowerStatus = rawStatus.toLowerCase();
+        if (lowerStatus === 'active' || lowerStatus === 'true' || lowerStatus === '1') {
+          status = true;
+        } else if (
+          lowerStatus === 'inactive' ||
+          lowerStatus === 'false' ||
+          lowerStatus === '0'
+        ) {
+          status = false;
+        } else {
+          errors.push({
+            rowNumber,
+            column: 'Status',
+            value: rawStatus,
+            message: 'Status must be "Active" or "Inactive"',
+          });
+        }
       }
 
       let productTypeId: string | null = null;
-      let productTypeLabel: string | null = null;
       if (rawType) {
-        const matched = this.matchMetadataByLabel(typeLookup, rawType);
+        const matched = matchMetadataByLabel(typeLookup, rawType);
         if (!matched) {
-          rowErrors.push(
-            `Product Type "${rawType}" does not match any active brand Product Type metadata`,
-          );
-          productTypeLabel = rawType;
+          errors.push({
+            rowNumber,
+            column: 'Product Type',
+            value: rawType,
+            message: `Product Type "${rawType}" does not match any active brand Product Type metadata`,
+          });
         } else {
           productTypeId = matched.id;
-          productTypeLabel = matched.metaValue;
         }
       }
 
       let productGroupId: string | null = null;
-      let productGroupLabel: string | null = null;
       if (rawGroup) {
-        const matched = this.matchMetadataByLabel(groupLookup, rawGroup);
+        const matched = matchMetadataByLabel(groupLookup, rawGroup);
         if (!matched) {
-          rowErrors.push(
-            `Product Group "${rawGroup}" does not match any active brand Product Group metadata`,
-          );
-          productGroupLabel = rawGroup;
+          errors.push({
+            rowNumber,
+            column: 'Product Group',
+            value: rawGroup,
+            message: `Product Group "${rawGroup}" does not match any active brand Product Group metadata`,
+          });
         } else {
           productGroupId = matched.id;
-          productGroupLabel = matched.metaValue;
         }
       }
 
       let productCategoryId: string | null = null;
-      let productCategoryLabel: string | null = null;
       if (rawCategory) {
-        const matched = this.matchMetadataByLabel(categoryLookup, rawCategory);
+        const matched = matchMetadataByLabel(categoryLookup, rawCategory);
         if (!matched) {
-          rowErrors.push(
-            `Product Category "${rawCategory}" does not match any active brand Product Category metadata`,
-          );
-          productCategoryLabel = rawCategory;
+          errors.push({
+            rowNumber,
+            column: 'Product Category',
+            value: rawCategory,
+            message: `Product Category "${rawCategory}" does not match any active brand Product Category metadata`,
+          });
         } else {
           productCategoryId = matched.id;
-          productCategoryLabel = matched.metaValue;
         }
       }
 
-      const isValid = rowErrors.length === 0;
-      previews.push({
-        rowNumber,
-        sku,
+      atomicPayloads.push({
+        id: matchedTargetId,
+        code,
         name,
-        productTypeLabel,
-        productGroupLabel,
-        productCategoryLabel,
-        isValid,
-        errors: rowErrors,
+        description: description || null,
+        price,
+        status,
+        product_type_id: productTypeId,
+        product_group_id: productGroupId,
+        product_category_id: productCategoryId,
       });
-
-      if (!isValid) {
-        errors.push({ rowNumber, sku, name, errors: rowErrors });
-      } else {
-        validUpsertPayloads.push({
-          brand_id: brandId,
-          sku,
-          name,
-          product_type_id: productTypeId,
-          product_group_id: productGroupId,
-          product_category_id: productCategoryId,
-          updated_at: nowIso,
-        });
-      }
     });
 
-    let upsertedCount = 0;
-    if (!dryRun && validUpsertPayloads.length > 0) {
-      const supabase = this.requestSupabase.getClient();
-      const { data, error } = await supabase
-        .from('products')
-        .upsert(validUpsertPayloads, { onConflict: 'brand_id,sku' })
-        .select('id')
-        .returns<Array<{ id: string }>>();
-
-      if (error) {
-        throw new BadRequestException(`Bulk product upsert failed: ${error.message}`);
-      }
-      upsertedCount = data?.length ?? validUpsertPayloads.length;
+    if (errors.length > 0) {
+      throwBulkValidationFailure(errors);
     }
 
-    return {
-      dryRun,
-      totalRows: rawRows.length,
-      validCount: validUpsertPayloads.length,
-      upsertedCount,
-      errorCount: errors.length,
-      rows: previews,
-      errors,
-    };
-  }
-
-  private buildMetadataLookup(
-    items: Array<{ id: string; metaValue: string; normalizedValue: string }>,
-  ): {
-    byLower: Map<string, { id: string; metaValue: string }>;
-    byCanonical: Map<string, { id: string; metaValue: string }>;
-  } {
-    const byLower = new Map<string, { id: string; metaValue: string }>();
-    const byCanonical = new Map<string, { id: string; metaValue: string }>();
-    for (const item of items) {
-      const cleanLower = item.metaValue.trim().replace(/\s+/g, ' ').toLowerCase();
-      byLower.set(cleanLower, { id: item.id, metaValue: item.metaValue });
-      byCanonical.set(item.normalizedValue, {
-        id: item.id,
-        metaValue: item.metaValue,
-      });
-    }
-    return { byLower, byCanonical };
-  }
-
-  private matchMetadataByLabel(
-    lookup: {
-      byLower: Map<string, { id: string; metaValue: string }>;
-      byCanonical: Map<string, { id: string; metaValue: string }>;
-    },
-    input: string,
-  ): { id: string; metaValue: string } | undefined {
-    const cleanLower = input.trim().replace(/\s+/g, ' ').toLowerCase();
-    return (
-      lookup.byLower.get(cleanLower) ??
-      lookup.byCanonical.get(normalizeMetadataCanonical(input))
+    const { data: rpcResult, error: rpcErr } = await supabase.rpc(
+      'bulk_atomic_upsert_products',
+      {
+        p_brand_id: brandId,
+        p_rows: atomicPayloads,
+      },
     );
-  }
 
-  private normalizeRowKeys(row: Record<string, unknown>): Record<string, unknown> {
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(row)) {
-      const cleanKey = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-      out[cleanKey] = value;
+    if (rpcErr || !rpcResult) {
+      throw new BadRequestException(
+        `Atomic bulk product import failed: ${rpcErr?.message ?? 'Unknown error'}`,
+      );
     }
-    return out;
-  }
 
-  private readString(row: Record<string, unknown>, candidateKeys: string[]): string {
-    for (const key of candidateKeys) {
-      const val = row[key];
-      if (val !== undefined && val !== null) {
-        const str = String(val).trim();
-        if (str.length > 0) {
-          return str;
-        }
-      }
-    }
-    return '';
+    return rpcResult as BulkImportResultDto;
   }
 
   private async enrichMetadataLabels(
@@ -599,8 +731,11 @@ export class ProductsService {
     return rows.map((row) => ({
       id: row.id,
       brandId: row.brand_id,
-      sku: row.sku,
+      code: row.code,
       name: row.name,
+      description: row.description ?? null,
+      price: typeof row.price === 'number' ? row.price : Number(row.price ?? 0),
+      status: Boolean(row.status),
       productTypeId: row.product_type_id,
       productTypeLabel: row.product_type_id
         ? (labelMap.get(row.product_type_id)?.metaValue ?? null)

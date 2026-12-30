@@ -47,8 +47,11 @@ export const adminSurfaceGuard: CanActivateFn = async () => {
     return true;
   }
 
-  const userType = authService.me()?.appUser?.userType;
-  if (userType !== 'BRAND_ADMIN') {
+  const me = authService.me();
+  const hasBrandAdminAccess = Boolean(
+    me?.isBrandAdmin || me?.appUser?.userType === 'BRAND_ADMIN',
+  );
+  if (!hasBrandAdminAccess) {
     return router.createUrlTree(['/tracker']);
   }
 

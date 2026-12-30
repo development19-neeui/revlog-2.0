@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DecimalPipe } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -17,7 +17,7 @@ import {
 } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import type {
-  BulkProductUpsertResponse,
+  BulkImportResultDto,
   CustomMetadataRecord,
   MetadataGroupSettingDto,
   MetadataKey,
@@ -26,20 +26,23 @@ import type {
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { BulkImportModalComponent } from '../../../shared/components/bulk-import-modal/bulk-import-modal.component';
 import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 export interface ProductFormModel {
-  sku: FormControl<string>;
+  code: FormControl<string>;
   name: FormControl<string>;
+  description: FormControl<string>;
+  price: FormControl<number>;
+  status: FormControl<boolean>;
   productTypeId: FormControl<string>;
   productGroupId: FormControl<string>;
   productCategoryId: FormControl<string>;
 }
 
-/** LP-08 & Step 3A: Zero unit_price control; metadata linked via UUIDs. */
 export function createProductForm(): FormGroup<ProductFormModel> {
   return new FormGroup<ProductFormModel>({
-    sku: new FormControl('', {
+    code: new FormControl('', {
       nonNullable: true,
       validators: [Validators.required, Validators.maxLength(64)],
     }),
@@ -47,36 +50,31 @@ export function createProductForm(): FormGroup<ProductFormModel> {
       nonNullable: true,
       validators: [Validators.required, Validators.maxLength(200)],
     }),
+    description: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.maxLength(1000)],
+    }),
+    price: new FormControl(0, {
+      nonNullable: true,
+      validators: [Validators.required, Validators.min(0)],
+    }),
+    status: new FormControl(true, { nonNullable: true }),
     productTypeId: new FormControl('', { nonNullable: true }),
     productGroupId: new FormControl('', { nonNullable: true }),
     productCategoryId: new FormControl('', { nonNullable: true }),
   });
 }
 
-export interface BulkPreviewSummary {
-  canCommit: boolean;
-  hasErrors: boolean;
-  headline: string;
-}
-
-export function summarizeBulkPreview(
-  res: BulkProductUpsertResponse | null,
-): BulkPreviewSummary {
-  if (!res) {
-    return { canCommit: false, hasErrors: false, headline: 'Select an Excel file to preview.' };
-  }
-  const hasErrors = res.errorCount > 0;
-  const canCommit = res.validCount > 0;
-  const headline = res.dryRun
-    ? `${res.validCount} of ${res.totalRows} rows ready to upsert${hasErrors ? ` (${res.errorCount} with errors)` : ''}`
-    : `Upserted ${res.upsertedCount} product(s)${hasErrors ? `; ${res.errorCount} invalid row(s) skipped` : ''}`;
-  return { canCommit, hasErrors, headline };
-}
-
 @Component({
   selector: 'app-admin-products',
   standalone: true,
-  imports: [ReactiveFormsModule, FormsModule, DatePipe, RouterLink],
+  imports: [
+    ReactiveFormsModule,
+    FormsModule,
+    DecimalPipe,
+    RouterLink,
+    BulkImportModalComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -84,33 +82,45 @@ export function summarizeBulkPreview(
         <div>
           <h1 class="font-display text-headline-lg text-primary">Products Catalog</h1>
           <p class="mt-1 text-body-md text-secondary">
-            Manage brand SKUs linked to UUID-backed Metadata or bulk upsert via Excel
-            with live dropdown validation. Product pricing is omitted by policy.
+            Manage brand Product Codes, reference Prices, Active/Inactive status, and
+            UUID-linked Metadata, or perform atomic all-or-nothing Excel Bulk Uploads &
+            Dump updates.
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            (click)="onDownloadTemplate()"
+            (click)="onDownloadFile('template')"
             class="rl-btn-secondary"
           >
             <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
               download
             </span>
-            <span>Download Dropdown Template</span>
+            <span>Download Template</span>
+          </button>
+
+          <button
+            type="button"
+            (click)="onDownloadFile('dump')"
+            class="rl-btn-secondary"
+          >
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+              table_view
+            </span>
+            <span>Download Bulk Dump</span>
           </button>
 
           @if (!authService.isReadOnlyBrandView()) {
             <button
               type="button"
-              (click)="openBulkModal()"
+              (click)="bulkModalOpen.set(true)"
               class="rl-btn-secondary"
             >
               <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
                 upload_file
               </span>
-              <span>Bulk Upload / Update Excel</span>
+              <span>Bulk Upload / Update</span>
             </button>
 
             <button
@@ -138,16 +148,16 @@ export function summarizeBulkPreview(
           </span>
           <input
             type="search"
-            aria-label="Search products by SKU or name"
+            aria-label="Search products by code, name, or description"
             [ngModel]="searchQuery()"
             (ngModelChange)="onSearchChange($event)"
-            placeholder="Search SKU or product name..."
+            placeholder="Search code, name, or description..."
             class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
           />
         </div>
 
         <span class="rl-badge-neutral font-mono text-mono-sm">
-          {{ totalCount() }} Total SKU(s)
+          {{ totalCount() }} Total Product(s)
         </span>
       </div>
 
@@ -173,17 +183,18 @@ export function summarizeBulkPreview(
         </div>
       }
 
-      <!-- Products Table (Zero Pricing Columns — LP-08; Metadata Alias Columns — Step 3A) -->
+      <!-- Products Table -->
       <div class="rl-table-wrap">
         <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
-              <th class="rl-th">SKU</th>
-              <th class="rl-th">Product Name</th>
+              <th class="rl-th">Code</th>
+              <th class="rl-th">Product & Description</th>
               <th class="rl-th">{{ groupLabel('PRODUCT_TYPE') }}</th>
               <th class="rl-th">{{ groupLabel('PRODUCT_GROUP') }}</th>
               <th class="rl-th">{{ groupLabel('PRODUCT_CATEGORY') }}</th>
-              <th class="rl-th">Updated</th>
+              <th class="rl-th text-right">Price</th>
+              <th class="rl-th">Status</th>
               @if (!authService.isReadOnlyBrandView()) {
                 <th class="rl-th text-right">Actions</th>
               }
@@ -193,15 +204,20 @@ export function summarizeBulkPreview(
             @for (product of products(); track product.id) {
               <tr class="transition-colors duration-state hover:bg-elevated/60">
                 <td class="rl-td font-mono text-mono-md text-primary">
-                  {{ product.sku }}
+                  {{ product.code }}
                 </td>
-                <td class="rl-td font-display text-title-md text-primary">
-                  {{ product.name }}
+                <td class="rl-td">
+                  <p class="font-display text-title-md text-primary">{{ product.name }}</p>
+                  @if (product.description) {
+                    <p class="mt-0.5 max-w-xs text-body-sm text-secondary">
+                      {{ product.description }}
+                    </p>
+                  }
                 </td>
-                <td class="rl-td text-body-md text-secondary">
+                <td class="rl-td text-body-sm text-secondary">
                   {{ product.productTypeLabel ?? '—' }}
                 </td>
-                <td class="rl-td text-body-md text-secondary">
+                <td class="rl-td text-body-sm text-secondary">
                   {{ product.productGroupLabel ?? '—' }}
                 </td>
                 <td class="rl-td">
@@ -211,8 +227,26 @@ export function summarizeBulkPreview(
                     <span class="text-muted">—</span>
                   }
                 </td>
-                <td class="rl-td font-mono text-mono-sm text-muted">
-                  {{ product.updatedAt | date: 'mediumDate' }}
+                <td class="rl-td text-right font-mono text-mono-md tabular-nums text-primary">
+                  {{ product.price | number: '1.2-2' }}
+                </td>
+                <td class="rl-td">
+                  <button
+                    type="button"
+                    [disabled]="authService.isReadOnlyBrandView()"
+                    (click)="onToggleStatus(product)"
+                    [class]="product.status ? 'rl-badge-ok' : 'rl-badge-neutral'"
+                    title="Click to toggle Active / Inactive status"
+                  >
+                    <span
+                      [class]="
+                        product.status
+                          ? 'h-1.5 w-1.5 rounded-full bg-status-ok'
+                          : 'h-1.5 w-1.5 rounded-full bg-muted'
+                      "
+                    ></span>
+                    <span>{{ product.status ? 'Active' : 'Inactive' }}</span>
+                  </button>
                 </td>
                 @if (!authService.isReadOnlyBrandView()) {
                   <td class="rl-td">
@@ -238,13 +272,13 @@ export function summarizeBulkPreview(
             } @empty {
               <tr>
                 <td
-                  [attr.colspan]="authService.isReadOnlyBrandView() ? 6 : 7"
+                  [attr.colspan]="authService.isReadOnlyBrandView() ? 7 : 8"
                   class="px-4 py-12 text-center text-body-md text-muted"
                 >
                   {{
                     loading()
                       ? 'Loading products...'
-                      : 'No products found. Add a SKU or upload an Excel sheet.'
+                      : 'No products found. Add a product or upload an Excel sheet.'
                   }}
                 </td>
               </tr>
@@ -280,7 +314,7 @@ export function summarizeBulkPreview(
         </div>
       }
 
-      <!-- Single Product Add/Edit Modal with Searchable Metadata Dropdowns -->
+      <!-- Single Product Add/Edit Modal -->
       @if (formModalOpen()) {
         <div
           role="dialog"
@@ -290,7 +324,7 @@ export function summarizeBulkPreview(
           <form
             [formGroup]="productForm"
             (ngSubmit)="onSaveProduct()"
-            class="rl-card max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto shadow-modal sm:p-7"
+            class="rl-card max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto shadow-modal sm:p-7"
           >
             <div class="flex items-center justify-between gap-2">
               <h2 class="font-display text-headline-md text-primary">
@@ -306,11 +340,11 @@ export function summarizeBulkPreview(
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div>
-                <label for="prodSku" class="rl-label">SKU *</label>
+                <label for="prodCode" class="rl-label">Product Code *</label>
                 <input
-                  id="prodSku"
+                  id="prodCode"
                   type="text"
-                  formControlName="sku"
+                  formControlName="code"
                   placeholder="e.g., PT-DRL-18V"
                   class="rl-input mt-1.5 font-mono"
                 />
@@ -327,7 +361,44 @@ export function summarizeBulkPreview(
               </div>
             </div>
 
-            <!-- Searchable Filter for Metadata Dropdowns -->
+            <div class="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label for="prodPrice" class="rl-label">Reference Price (≥ 0) *</label>
+                <input
+                  id="prodPrice"
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  formControlName="price"
+                  placeholder="0.00"
+                  class="rl-input mt-1.5 font-mono"
+                />
+              </div>
+
+              <div>
+                <label for="prodStatus" class="rl-label">Status</label>
+                <select
+                  id="prodStatus"
+                  formControlName="status"
+                  class="rl-input mt-1.5"
+                >
+                  <option [ngValue]="true">Active (Selectable on New Returns)</option>
+                  <option [ngValue]="false">Inactive</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label for="prodDesc" class="rl-label">Description</label>
+              <textarea
+                id="prodDesc"
+                rows="2"
+                formControlName="description"
+                placeholder="Optional product specification or model notes"
+                class="rl-input mt-1.5"
+              ></textarea>
+            </div>
+
             <div>
               <label for="metaOptionFilter" class="block text-label-sm text-muted">
                 Quick-filter metadata dropdown options
@@ -419,135 +490,14 @@ export function summarizeBulkPreview(
         </div>
       }
 
-      <!-- Bulk Excel Upload / Update Modal with Inline Row Error Preview -->
       @if (bulkModalOpen()) {
-        <div
-          role="dialog"
-          aria-modal="true"
-          class="fixed inset-0 z-50 flex items-center justify-center bg-app/80 p-4 backdrop-blur-sm"
-        >
-          <div class="rl-card flex max-h-[90vh] w-full max-w-4xl flex-col gap-4 shadow-modal sm:p-7">
-            <div class="flex items-start justify-between gap-3">
-              <div>
-                <h2 class="font-display text-headline-md text-primary">
-                  Bulk Upload / Update Products (Excel)
-                </h2>
-                <p class="mt-1 text-body-sm text-secondary">
-                  Columns: <span class="font-mono">SKU</span>,
-                  <span class="font-mono">Name</span>,
-                  <span class="font-mono">Product Type</span>,
-                  <span class="font-mono">Product Group</span>,
-                  <span class="font-mono">Product Category</span>. Values must match
-                  active brand Metadata.
-                </p>
-              </div>
-              <button
-                type="button"
-                (click)="closeBulkModal()"
-                class="rl-btn-secondary px-3 py-1 text-label-sm"
-              >
-                Close
-              </button>
-            </div>
-
-            <div class="rl-subpanel flex flex-wrap items-center justify-between gap-3">
-              <input
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                (change)="onBulkFileSelected($event)"
-                class="text-body-sm text-secondary file:mr-3 file:rounded-full file:border-0 file:bg-brand file:px-4 file:py-2 file:text-label-sm file:font-semibold file:text-brand-contrast hover:file:bg-brand-hover"
-              />
-
-              <div class="flex items-center gap-2">
-                <button
-                  type="button"
-                  [disabled]="!selectedBulkFile() || bulkBusy()"
-                  (click)="runBulkUpload(true)"
-                  class="rl-btn-secondary px-4 text-label-sm"
-                >
-                  {{ bulkBusy() ? 'Validating...' : 'Preview & Validate' }}
-                </button>
-                <button
-                  type="button"
-                  [disabled]="
-                    !selectedBulkFile() ||
-                    bulkBusy() ||
-                    (bulkResult() !== null && !bulkSummary().canCommit)
-                  "
-                  (click)="runBulkUpload(false)"
-                  class="rl-btn-primary px-5 text-label-sm"
-                >
-                  {{ bulkBusy() ? 'Uploading...' : 'Upsert Valid Rows' }}
-                </button>
-              </div>
-            </div>
-
-            @if (bulkResult(); as res) {
-              <div
-                [class]="
-                  bulkSummary().hasErrors
-                    ? 'rounded-lg border border-status-warn bg-status-warn-bg p-3 text-body-sm font-semibold text-status-warn-fg'
-                    : 'rounded-lg border border-status-ok bg-status-ok-bg p-3 text-body-sm font-semibold text-status-ok-fg'
-                "
-              >
-                {{ bulkSummary().headline }}
-              </div>
-
-              <div class="overflow-y-auto rounded-lg border border-border">
-                <table class="min-w-full divide-y divide-border text-left">
-                  <thead class="sticky top-0 bg-elevated">
-                    <tr>
-                      <th class="rl-th">Row</th>
-                      <th class="rl-th">SKU</th>
-                      <th class="rl-th">Name</th>
-                      <th class="rl-th">{{ groupLabel('PRODUCT_TYPE') }}</th>
-                      <th class="rl-th">{{ groupLabel('PRODUCT_GROUP') }}</th>
-                      <th class="rl-th">{{ groupLabel('PRODUCT_CATEGORY') }}</th>
-                      <th class="rl-th">Validation</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-border">
-                    @for (row of res.rows; track row.rowNumber) {
-                      <tr [class]="row.isValid ? 'bg-surface' : 'bg-status-danger-bg/50'">
-                        <td class="rl-td font-mono text-mono-sm text-muted">
-                          #{{ row.rowNumber }}
-                        </td>
-                        <td class="rl-td font-mono text-mono-sm text-primary">
-                          {{ row.sku || '—' }}
-                        </td>
-                        <td class="rl-td text-body-sm text-primary">
-                          {{ row.name || '—' }}
-                        </td>
-                        <td class="rl-td text-body-sm text-secondary">
-                          {{ row.productTypeLabel || '—' }}
-                        </td>
-                        <td class="rl-td text-body-sm text-secondary">
-                          {{ row.productGroupLabel || '—' }}
-                        </td>
-                        <td class="rl-td text-body-sm text-secondary">
-                          {{ row.productCategoryLabel || '—' }}
-                        </td>
-                        <td class="rl-td">
-                          @if (row.isValid) {
-                            <span class="rl-badge-ok">Valid</span>
-                          } @else {
-                            <div class="space-y-1">
-                              @for (err of row.errors; track err) {
-                                <p class="text-body-sm font-semibold text-status-danger-fg">
-                                  • {{ err }}
-                                </p>
-                              }
-                            </div>
-                          }
-                        </td>
-                      </tr>
-                    }
-                  </tbody>
-                </table>
-              </div>
-            }
-          </div>
-        </div>
+        <app-bulk-import-modal
+          module="products"
+          title="Bulk Upload / Update Products (Atomic)"
+          subtitle="Upload a Template or exported Bulk Dump (.xlsx). Rows with an ID update that exact product (even if Code changed); rows without ID match by Code. Any invalid row rejects the entire file with 0 changes."
+          (closed)="bulkModalOpen.set(false)"
+          (imported)="onBulkImported($event)"
+        />
       }
     </section>
   `,
@@ -577,22 +527,22 @@ export class AdminProductsComponent implements OnInit {
   readonly productForm = createProductForm();
 
   readonly bulkModalOpen = signal<boolean>(false);
-  readonly selectedBulkFile = signal<File | null>(null);
-  readonly bulkBusy = signal<boolean>(false);
-  readonly bulkResult = signal<BulkProductUpsertResponse | null>(null);
 
   readonly totalPages = computed<number>(() =>
     Math.max(1, Math.ceil(this.totalCount() / this.limit)),
   );
-  readonly bulkSummary = computed<BulkPreviewSummary>(() =>
-    summarizeBulkPreview(this.bulkResult()),
-  );
 
   readonly filteredTypes = computed<CustomMetadataRecord[]>(() =>
-    this.filterOptions(this.productTypes(), this.productForm.controls.productTypeId.value),
+    this.filterOptions(
+      this.productTypes(),
+      this.productForm.controls.productTypeId.value,
+    ),
   );
   readonly filteredGroups = computed<CustomMetadataRecord[]>(() =>
-    this.filterOptions(this.productGroups(), this.productForm.controls.productGroupId.value),
+    this.filterOptions(
+      this.productGroups(),
+      this.productForm.controls.productGroupId.value,
+    ),
   );
   readonly filteredCategories = computed<CustomMetadataRecord[]>(() =>
     this.filterOptions(
@@ -652,7 +602,7 @@ export class AdminProductsComponent implements OnInit {
         allActive.filter((m) => m.metaKey === 'PRODUCT_CATEGORY'),
       );
     } catch {
-      // Keep page operable if metadata lookup fails transiently
+      // Non-blocking metadata load
     }
   }
 
@@ -676,8 +626,11 @@ export class AdminProductsComponent implements OnInit {
     this.editingProduct.set(product);
     this.metaSearchFilter.set('');
     this.productForm.reset({
-      sku: product?.sku ?? '',
+      code: product?.code ?? '',
       name: product?.name ?? '',
+      description: product?.description ?? '',
+      price: product?.price ?? 0,
+      status: product?.status ?? true,
       productTypeId: product?.productTypeId ?? '',
       productGroupId: product?.productGroupId ?? '',
       productCategoryId: product?.productCategoryId ?? '',
@@ -703,8 +656,11 @@ export class AdminProductsComponent implements OnInit {
     const editing = this.editingProduct();
 
     const payload = {
-      sku: raw.sku.trim(),
+      code: raw.code.trim(),
       name: raw.name.trim(),
+      description: raw.description.trim() || null,
+      price: Number(raw.price),
+      status: Boolean(raw.status),
       productTypeId: raw.productTypeId || null,
       productGroupId: raw.productGroupId || null,
       productCategoryId: raw.productCategoryId || null,
@@ -713,10 +669,10 @@ export class AdminProductsComponent implements OnInit {
     try {
       if (editing) {
         await firstValueFrom(this.masterDataApi.updateProduct(editing.id, payload));
-        this.successMessage.set(`Updated product "${payload.sku}".`);
+        this.successMessage.set(`Updated product "${payload.code}".`);
       } else {
         await firstValueFrom(this.masterDataApi.createProduct(payload));
-        this.successMessage.set(`Created product "${payload.sku}".`);
+        this.successMessage.set(`Created product "${payload.code}".`);
       }
       this.closeFormModal();
       await this.loadProducts();
@@ -727,76 +683,59 @@ export class AdminProductsComponent implements OnInit {
     }
   }
 
+  async onToggleStatus(product: ProductRecord): Promise<void> {
+    if (this.authService.isReadOnlyBrandView()) {
+      return;
+    }
+    this.errorMessage.set(null);
+    try {
+      await firstValueFrom(
+        this.masterDataApi.updateProduct(product.id, { status: !product.status }),
+      );
+      await this.loadProducts();
+    } catch (err) {
+      this.errorMessage.set(this.extractMessage(err, 'Failed to toggle status'));
+    }
+  }
+
   async onDeleteProduct(product: ProductRecord): Promise<void> {
     this.errorMessage.set(null);
     try {
       await firstValueFrom(this.masterDataApi.deleteProduct(product.id));
-      this.successMessage.set(`Deleted SKU "${product.sku}".`);
+      this.successMessage.set(`Deleted product "${product.code}".`);
       await this.loadProducts();
     } catch (err) {
       this.errorMessage.set(this.extractMessage(err, 'Failed to delete product'));
     }
   }
 
-  async onDownloadTemplate(): Promise<void> {
+  async onDownloadFile(kind: 'template' | 'dump'): Promise<void> {
     this.errorMessage.set(null);
     try {
-      const blob = await firstValueFrom(this.masterDataApi.downloadProductTemplate());
+      const blob = await firstValueFrom(
+        kind === 'template'
+          ? this.masterDataApi.downloadTemplate('products')
+          : this.masterDataApi.downloadDump('products'),
+      );
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'revlog-products-template.xlsx';
+      a.download =
+        kind === 'template'
+          ? 'revlog-products-template.xlsx'
+          : 'revlog-products-dump.xlsx';
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      this.errorMessage.set(this.extractMessage(err, 'Unable to download template'));
+      this.errorMessage.set(this.extractMessage(err, 'Unable to download Excel file'));
     }
   }
 
-  openBulkModal(): void {
-    this.selectedBulkFile.set(null);
-    this.bulkResult.set(null);
-    this.bulkModalOpen.set(true);
-  }
-
-  closeBulkModal(): void {
-    this.bulkModalOpen.set(false);
-  }
-
-  onBulkFileSelected(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0] ?? null;
-    this.selectedBulkFile.set(file);
-    this.bulkResult.set(null);
-    if (file) {
-      void this.runBulkUpload(true);
-    }
-  }
-
-  async runBulkUpload(dryRun: boolean): Promise<void> {
-    const file = this.selectedBulkFile();
-    if (!file) {
-      return;
-    }
-
-    this.bulkBusy.set(true);
-    this.errorMessage.set(null);
-    try {
-      const res = await firstValueFrom(
-        this.masterDataApi.bulkUploadProducts(file, dryRun),
-      );
-      this.bulkResult.set(res);
-      if (!dryRun && res.upsertedCount > 0) {
-        this.successMessage.set(
-          `Bulk upsert complete: ${res.upsertedCount} SKU(s) saved.`,
-        );
-        await this.loadProducts();
-      }
-    } catch (err) {
-      this.errorMessage.set(this.extractMessage(err, 'Bulk Excel upload failed'));
-    } finally {
-      this.bulkBusy.set(false);
-    }
+  onBulkImported(res: BulkImportResultDto): void {
+    this.successMessage.set(
+      `Bulk products import complete: ${res.insertedCount} created, ${res.updatedCount} updated.`,
+    );
+    void this.loadProducts();
   }
 
   private filterOptions(

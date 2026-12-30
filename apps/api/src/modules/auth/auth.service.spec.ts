@@ -34,6 +34,7 @@ describe('AuthService & TransformResponseInterceptor', () => {
       email: 'admin@revlog.io',
       accessToken: 'jwt',
       isSuperAdmin: true,
+      isBrandAdmin: false,
       appUser: null,
       memberships: [],
       activeBrandId: null,
@@ -44,6 +45,49 @@ describe('AuthService & TransformResponseInterceptor', () => {
 
     expect(response.needsOnboarding).toBe(false);
     expect(response.isSuperAdmin).toBe(true);
+    expect(response.isBrandAdmin).toBe(false);
+  });
+
+  it('should resolve isBrandAdmin=true for an approved Co-Brand Admin BUSINESS_USER', () => {
+    const brandId = '11111111-1111-4111-8111-111111111111';
+    const response = authController.getMe({
+      authUserId: 'auth-co-admin-1',
+      email: 'coadmin@bansa.com',
+      accessToken: 'jwt',
+      isSuperAdmin: false,
+      isBrandAdmin: true,
+      appUser: {
+        id: 'u-co-1',
+        authUserId: 'auth-co-admin-1',
+        legacyMongoId: null,
+        email: 'coadmin@bansa.com',
+        fullName: 'Priya Menon',
+        phone: '+919876543210',
+        userType: 'BUSINESS_USER',
+        createdAt: '2026-01-03T00:00:00.000Z',
+      },
+      memberships: [
+        {
+          id: 'm-co-1',
+          brandId,
+          brandName: 'Bansa Tools',
+          brandStatus: 'APPROVED',
+          membershipStatus: 'APPROVED',
+          roles: ['GENERAL', 'APPROVER'],
+          isBrandAdmin: true,
+          isBrandOwner: false,
+          code: 'USR-0002',
+        },
+      ],
+      activeBrandId: brandId,
+      activeBrandName: 'Bansa Tools',
+      activeRoles: ['GENERAL', 'APPROVER'],
+      isReadOnlyBrandView: false,
+    });
+
+    expect(response.isBrandAdmin).toBe(true);
+    expect(response.needsOnboarding).toBe(false);
+    expect(response.roles).toEqual(['GENERAL', 'APPROVER']);
   });
 
   it('should wrap controller payload in standard { success: true, data, meta? } envelope', async () => {

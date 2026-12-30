@@ -16,7 +16,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type {
-  BulkProductUpsertResponse,
+  BulkImportResultDto,
   PaginatedResult,
   ProductRecord,
 } from '@revlog/shared-types';
@@ -52,12 +52,14 @@ export class ProductsController {
     @Query('search') search?: string,
     @Query('page') page?: string,
     @Query('limit') limit?: string,
+    @Query('onlyActive') onlyActive?: string,
   ): Promise<PaginatedResult<ProductRecord>> {
     return this.productsService.list(
       tenant.brandId,
       search,
       page ? Number(page) : 1,
       limit ? Number(limit) : 25,
+      onlyActive === 'true',
     );
   }
 
@@ -81,6 +83,26 @@ export class ProductsController {
     res.send(buffer);
   }
 
+  @Get('export-dump')
+  @AllowedUserTypes('BRAND_ADMIN', 'BUSINESS_USER')
+  async exportDump(
+    @CurrentTenant() tenant: TenantContext,
+    @Res() res: Response,
+  ): Promise<void> {
+    const buffer = await this.productsService.generateDumpWorkbook(
+      tenant.brandId,
+    );
+    res.setHeader(
+      'Content-Type',
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="revlog-products-dump.xlsx"',
+    );
+    res.send(buffer);
+  }
+
   @Post()
   @AllowedUserTypes('BRAND_ADMIN')
   create(
@@ -100,16 +122,11 @@ export class ProductsController {
   bulkUpsert(
     @CurrentTenant() tenant: TenantContext,
     @UploadedFile() file?: UploadedSpreadsheetFile,
-    @Query('dryRun') dryRun?: string,
-  ): Promise<BulkProductUpsertResponse> {
+  ): Promise<BulkImportResultDto> {
     if (!file) {
       throw new BadRequestException('Please attach an Excel (.xlsx/.xls/.csv) file');
     }
-    return this.productsService.bulkUpsertFromBuffer(
-      tenant.brandId,
-      file.buffer,
-      dryRun === 'true',
-    );
+    return this.productsService.bulkUpsertFromBuffer(tenant.brandId, file.buffer);
   }
 
   @Patch(':id')

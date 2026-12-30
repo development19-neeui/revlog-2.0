@@ -5,7 +5,7 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import type { ApiErrorEnvelope } from '@revlog/shared-types';
+import type { ApiErrorEnvelope, BulkImportErrorDto } from '@revlog/shared-types';
 import type { Request, Response } from 'express';
 
 @Catch()
@@ -19,6 +19,7 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
     let message: string | string[] = 'Internal server error';
     let code: string | undefined;
     let meta: Record<string, unknown> | undefined;
+    let errors: BulkImportErrorDto[] | undefined;
 
     if (exception instanceof HttpException) {
       statusCode = exception.getStatus();
@@ -37,16 +38,21 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
         if (typeof record['meta'] === 'object' && record['meta'] !== null) {
           meta = record['meta'] as Record<string, unknown>;
         }
+        if (Array.isArray(record['errors'])) {
+          errors = record['errors'] as BulkImportErrorDto[];
+        }
       }
     }
 
     const errorPayload: ApiErrorEnvelope = {
       success: false,
+      ...(errors ? { message, errors } : {}),
       error: {
         statusCode,
         message,
         ...(code ? { code } : {}),
         ...(meta ? { meta } : {}),
+        ...(errors ? { errors } : {}),
         timestamp: new Date().toISOString(),
         path: request.url,
       },

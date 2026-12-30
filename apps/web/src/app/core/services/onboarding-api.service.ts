@@ -3,6 +3,7 @@ import type {
   ApprovedBrandOption,
   BrandCompanyDetails,
   BrandLogoSignedUploadResponse,
+  OnboardingBrandRegionsResponse,
   OnboardingResultResponse,
 } from '@revlog/shared-types';
 import imageCompression from 'browser-image-compression';
@@ -24,6 +25,11 @@ export interface RegisterBusinessUserPayload {
   brandId: string;
   fullName: string;
   phone: string;
+  code?: string;
+  regionId?: string;
+  department?: string;
+  function?: string;
+  designation?: string;
 }
 
 const ALLOWED_LOGO_TYPES = new Set([
@@ -43,6 +49,12 @@ export class OnboardingApiService {
 
   listApprovedBrands(): Observable<ApprovedBrandOption[]> {
     return this.api.get<ApprovedBrandOption[]>('/onboarding/brands');
+  }
+
+  listBrandRegions(brandId: string): Observable<OnboardingBrandRegionsResponse> {
+    return this.api.get<OnboardingBrandRegionsResponse>(
+      `/onboarding/brands/${brandId}/regions`,
+    );
   }
 
   registerBrand(payload: RegisterBrandPayload): Observable<OnboardingResultResponse> {

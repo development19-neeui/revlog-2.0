@@ -22,8 +22,9 @@ const SAFE_READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const STAGE_ROLE_SET = new Set<string>(STAGE_ROLE_KEYS);
 
 /**
- * Enforces multi-role RBAC, Transporter surface isolation, Super Admin read-only inspection,
- * and Step 3A default `GENERAL` role (Read-Only GET access on `/api/v1/tracker/*`, zero stage writes).
+ * Enforces multi-role RBAC (`user_brand_memberships.roles`), Co-Brand Admin privileges
+ * (`user_brand_memberships.is_brand_admin`), Transporter surface isolation, Super Admin
+ * read-only inspection, and Step 3A/3B default `GENERAL` read-only Tracker role.
  */
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -73,8 +74,23 @@ export class RolesGuard implements CanActivate {
       );
     }
 
+    const activeMembership = authContext.memberships.find(
+      (m) =>
+        m.brandId === authContext.activeBrandId &&
+        m.membershipStatus === 'APPROVED' &&
+        m.brandStatus === 'APPROVED',
+    );
+    const effectiveIsBrandAdmin =
+      userType === 'BRAND_ADMIN' ||
+      (userType === 'BUSINESS_USER' &&
+        (Boolean(authContext.isBrandAdmin) || Boolean(activeMembership?.isBrandAdmin)));
+
     if (allowedUserTypes && allowedUserTypes.length > 0) {
-      if (!allowedUserTypes.includes(userType)) {
+      const permittedDirectly = allowedUserTypes.includes(userType);
+      const permittedViaCoBrandAdmin =
+        effectiveIsBrandAdmin && allowedUserTypes.includes('BRAND_ADMIN');
+
+      if (!permittedDirectly && !permittedViaCoBrandAdmin) {
         throw new ForbiddenException('User type is not permitted to access this resource');
       }
     }
@@ -86,8 +102,12 @@ export class RolesGuard implements CanActivate {
     ).toLowerCase();
     const isTrackerRoute = rawUrl.includes('/tracker');
 
-    // Step 3A: Approved BUSINESS_USER holding `GENERAL` gets Read-Only GET access on `/api/v1/tracker/*`
-    // (excluding transporter-only endpoints already blocked above by allowedUserTypes).
+    // Co-Brand Admins and Brand Admins have full brand operational privileges on allowed routes
+    if (effectiveIsBrandAdmin && (!allowedUserTypes || allowedUserTypes.includes('BRAND_ADMIN'))) {
+      return true;
+    }
+
+    // Approved non-admin BUSINESS_USER holding `GENERAL` gets Read-Only GET access on `/api/v1/tracker/*`
     if (isTrackerRoute && userType === 'BUSINESS_USER') {
       if (isSafeRead && authContext.activeRoles.includes('GENERAL')) {
         return true;
@@ -110,7 +130,6 @@ export class RolesGuard implements CanActivate {
           return true;
         }
 
-        // Unannotated write on /tracker/* still requires at least one stage role beyond GENERAL
         const hasAnyStageRole = authContext.activeRoles.some((role) =>
           STAGE_ROLE_SET.has(role),
         );
@@ -124,10 +143,6 @@ export class RolesGuard implements CanActivate {
     }
 
     if (requiredRoles && requiredRoles.length > 0) {
-      const isBrandAdminOverrideAllowed =
-        userType === 'BRAND_ADMIN' &&
-        (!allowedUserTypes || allowedUserTypes.includes('BRAND_ADMIN'));
-
       const effectiveRoles = isSafeRead
         ? requiredRoles
         : requiredRoles.filter((role) => role !== 'GENERAL');
@@ -137,7 +152,7 @@ export class RolesGuard implements CanActivate {
         authContext.activeRoles.includes(role),
       );
 
-      if (!isBrandAdminOverrideAllowed && !hasMatchingRole) {
+      if (!hasMatchingRole) {
         throw new ForbiddenException(
           `Missing required operational role (${rolesToCheck.join(' or ')})`,
         );

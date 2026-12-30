@@ -35,6 +35,11 @@ export interface BusinessUserOnboardingFormModel {
   brandId: FormControl<string>;
   fullName: FormControl<string>;
   phone: FormControl<string>;
+  code: FormControl<string>;
+  regionId: FormControl<string>;
+  department: FormControl<string>;
+  function: FormControl<string>;
+  designation: FormControl<string>;
 }
 
 export function createBrandOnboardingForm(
@@ -117,6 +122,23 @@ export function createBusinessUserOnboardingForm(
         Validators.maxLength(30),
         Validators.pattern(/^[0-9+\-\s()]{6,30}$/),
       ],
+    }),
+    code: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.maxLength(64)],
+    }),
+    regionId: new FormControl('', { nonNullable: true }),
+    department: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.maxLength(100)],
+    }),
+    function: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.maxLength(100)],
+    }),
+    designation: new FormControl('', {
+      nonNullable: true,
+      validators: [Validators.maxLength(100)],
     }),
   });
 }
@@ -236,7 +258,7 @@ export function createBusinessUserOnboardingForm(
               </span>
               <span class="mt-1 text-body-sm text-secondary">
                 Request membership in an approved Brand for Initiator, Approver,
-                Warehouse, Inspection, or Closure operations.
+                Warehouse, Inspection, Closure, or Co-Brand Admin operations.
               </span>
             </button>
           </div>
@@ -374,14 +396,6 @@ export function createBusinessUserOnboardingForm(
                       placeholder="returns@brand.com"
                       class="rl-input mt-1 bg-surface font-mono"
                     />
-                    @if (
-                      brandForm.controls.supportEmail.touched &&
-                      brandForm.controls.supportEmail.invalid
-                    ) {
-                      <p class="mt-1 text-body-sm text-status-danger">
-                        Enter a valid support email address.
-                      </p>
-                    }
                   </div>
                   <div>
                     <label for="supportPhone" class="block text-label-sm text-secondary">
@@ -460,6 +474,7 @@ export function createBusinessUserOnboardingForm(
                 <select
                   id="brandId"
                   formControlName="brandId"
+                  (change)="onSelectedBrandChanged()"
                   class="rl-input mt-1.5"
                 >
                   <option value="">-- Select your Brand organization --</option>
@@ -475,14 +490,6 @@ export function createBusinessUserOnboardingForm(
                     and receive Super Admin approval first.
                   </p>
                 }
-                @if (
-                  businessUserForm.controls.brandId.touched &&
-                  businessUserForm.controls.brandId.invalid
-                ) {
-                  <p class="mt-1 text-body-sm text-status-danger">
-                    Please select an approved Brand.
-                  </p>
-                }
               </div>
 
               <div class="grid gap-4 sm:grid-cols-2">
@@ -495,14 +502,6 @@ export function createBusinessUserOnboardingForm(
                     placeholder="Your full name"
                     class="rl-input mt-1.5"
                   />
-                  @if (
-                    businessUserForm.controls.fullName.touched &&
-                    businessUserForm.controls.fullName.invalid
-                  ) {
-                    <p class="mt-1 text-body-sm text-status-danger">
-                      Full Name is required (minimum 2 characters).
-                    </p>
-                  }
                 </div>
 
                 <div>
@@ -514,16 +513,84 @@ export function createBusinessUserOnboardingForm(
                     placeholder="+91 98765 43210"
                     class="rl-input mt-1.5 font-mono"
                   />
-                  @if (
-                    businessUserForm.controls.phone.touched &&
-                    businessUserForm.controls.phone.invalid
-                  ) {
-                    <p class="mt-1 text-body-sm text-status-danger">
-                      Enter a valid phone number (minimum 6 digits).
-                    </p>
-                  }
                 </div>
               </div>
+
+              <!-- Step 3B Optional Employee & Region Metadata -->
+              <fieldset class="rl-subpanel">
+                <legend class="px-2 text-label-sm font-semibold uppercase tracking-wider text-muted">
+                  Organization Profile (Optional — Editable by Brand Admin)
+                </legend>
+                <div class="mt-2 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  <div>
+                    <label for="empCode" class="block text-label-sm text-secondary">
+                      Employee Code
+                    </label>
+                    <input
+                      id="empCode"
+                      type="text"
+                      formControlName="code"
+                      placeholder="Auto USR-XXXX if blank"
+                      class="rl-input mt-1 bg-surface font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label for="empRegion" class="block text-label-sm text-secondary">
+                      {{ selectedBrandRegionAlias() }}
+                    </label>
+                    <select
+                      id="empRegion"
+                      formControlName="regionId"
+                      class="rl-input mt-1 bg-surface"
+                    >
+                      <option value="">-- Optional --</option>
+                      @for (r of selectedBrandRegions(); track r.id) {
+                        <option [value]="r.id">{{ r.label }}</option>
+                      }
+                    </select>
+                  </div>
+
+                  <div>
+                    <label for="empDept" class="block text-label-sm text-secondary">
+                      Department
+                    </label>
+                    <input
+                      id="empDept"
+                      type="text"
+                      formControlName="department"
+                      placeholder="e.g., Supply Chain"
+                      class="rl-input mt-1 bg-surface"
+                    />
+                  </div>
+
+                  <div>
+                    <label for="empFunc" class="block text-label-sm text-secondary">
+                      Function
+                    </label>
+                    <input
+                      id="empFunc"
+                      type="text"
+                      formControlName="function"
+                      placeholder="e.g., Reverse Logistics"
+                      class="rl-input mt-1 bg-surface"
+                    />
+                  </div>
+
+                  <div class="sm:col-span-2">
+                    <label for="empDesig" class="block text-label-sm text-secondary">
+                      Designation
+                    </label>
+                    <input
+                      id="empDesig"
+                      type="text"
+                      formControlName="designation"
+                      placeholder="e.g., Area Sales Manager"
+                      class="rl-input mt-1 bg-surface"
+                    />
+                  </div>
+                </div>
+              </fieldset>
 
               <div class="flex justify-end pt-2">
                 <button
@@ -553,6 +620,8 @@ export class OnboardingComponent implements OnInit {
 
   readonly selectedMode = signal<OnboardingPathChoice>('BRAND');
   readonly approvedBrands = signal<ApprovedBrandOption[]>([]);
+  readonly selectedBrandRegionAlias = signal<string>('Regions');
+  readonly selectedBrandRegions = signal<Array<{ id: string; label: string }>>([]);
   readonly loadingBrands = signal<boolean>(false);
   readonly uploadingLogo = signal<boolean>(false);
   readonly uploadedLogoUrl = signal<string | null>(null);
@@ -583,6 +652,25 @@ export class OnboardingComponent implements OnInit {
   selectMode(mode: OnboardingPathChoice): void {
     this.selectedMode.set(mode);
     this.errorMessage.set(null);
+  }
+
+  async onSelectedBrandChanged(): Promise<void> {
+    const brandId = this.businessUserForm.controls.brandId.value.trim();
+    this.businessUserForm.controls.regionId.setValue('');
+    if (!brandId) {
+      this.selectedBrandRegionAlias.set('Regions');
+      this.selectedBrandRegions.set([]);
+      return;
+    }
+
+    try {
+      const res = await firstValueFrom(this.onboardingApi.listBrandRegions(brandId));
+      this.selectedBrandRegionAlias.set(res.regionAlias || 'Regions');
+      this.selectedBrandRegions.set(res.regions ?? []);
+    } catch {
+      this.selectedBrandRegionAlias.set('Regions');
+      this.selectedBrandRegions.set([]);
+    }
   }
 
   async onLogoSelected(event: Event): Promise<void> {
@@ -661,6 +749,11 @@ export class OnboardingComponent implements OnInit {
           brandId: raw.brandId,
           fullName: raw.fullName,
           phone: raw.phone,
+          code: raw.code.trim() || undefined,
+          regionId: raw.regionId.trim() || undefined,
+          department: raw.department.trim() || undefined,
+          function: raw.function.trim() || undefined,
+          designation: raw.designation.trim() || undefined,
         }),
       );
 

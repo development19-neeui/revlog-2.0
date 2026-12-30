@@ -66,33 +66,40 @@ CREATE TABLE brands (
 );
 
 -- Migration-safe user table: auth_user_id is nullable until first Google Sign-In
+-- email and non-empty phone are globally UNIQUE
 CREATE TABLE app_users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   auth_user_id UUID UNIQUE, -- Linked via trigger to auth.users(id) on first Google OAuth login
   legacy_mongo_id TEXT UNIQUE,
   email TEXT UNIQUE NOT NULL,
   full_name TEXT NOT NULL,
-  phone TEXT,
+  phone TEXT, -- Partial unique index on btrim(phone) WHERE phone IS NOT NULL AND btrim(phone) <> ''
   user_type TEXT NOT NULL CHECK (user_type IN ('SUPER_ADMIN', 'BRAND_ADMIN', 'BUSINESS_USER', 'TRANSPORTER')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- Supports multi-brand membership (e.g., shared Transporters or regional Business Users)
+-- Consolidates brand membership, multi-role RBAC (`roles TEXT[]` + GIN), Co-Brand Admin (`is_brand_admin`),
+-- and employee profile metadata (`code`, `region_id`, `department`, `function`, `designation`).
+-- `user_roles` table is retired in Step 3B.
 CREATE TABLE user_brand_memberships (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')) DEFAULT 'PENDING',
+  roles TEXT[] NOT NULL DEFAULT ARRAY['GENERAL']::TEXT[] CHECK (
+    roles <@ ARRAY[
+      'GENERAL', 'INITIATOR', 'APPROVER', 'WAREHOUSE_INCHARGE',
+      'INSPECTION_INCHARGE', 'CLOSURE_CNAF', 'CLOSURE_FOC', 'CLOSURE_WARRANTY'
+    ]::TEXT[]
+  ),
+  is_brand_admin BOOLEAN NOT NULL DEFAULT false,
+  code TEXT, -- Brand-scoped unique index (USR-XXXX)
+  region_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  department TEXT,
+  function TEXT,
+  designation TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (user_id, brand_id)
-);
-
--- Multi-role assignment per brand (`GENERAL` locked by default on every approved BUSINESS_USER)
-CREATE TABLE user_roles (
-  user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE CASCADE,
-  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  role_key TEXT NOT NULL, -- GENERAL, INITIATOR, APPROVER, WAREHOUSE_INCHARGE, INSPECTION_INCHARGE, CLOSURE_CNAF, CLOSURE_FOC, CLOSURE_WARRANTY
-  PRIMARY KEY (user_id, brand_id, role_key)
 );
 ```
 
@@ -132,44 +139,46 @@ CREATE TABLE custom_metadata (
 );
 -- Canonical unique index: (brand_id, meta_key, COALESCE(parent_id, nil_uuid), normalized_value)
 
--- LP-08: No unit_price column in products; metadata linked strictly via UUID FKs
+-- Step 3B (LP-08): Includes `code` (renamed from sku), `description`, `price >= 0`, and `status`
 CREATE TABLE products (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   legacy_mongo_id TEXT UNIQUE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  sku TEXT NOT NULL,
+  code TEXT NOT NULL, -- Case-insensitive unique per brand (brand_id, lower(code))
   name TEXT NOT NULL,
+  description TEXT,
+  price NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (price >= 0),
+  status BOOLEAN NOT NULL DEFAULT true,
   product_type_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   product_group_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   product_category_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
-  extra_attrs JSONB NOT NULL DEFAULT '{}'::jsonb,
-  UNIQUE (brand_id, sku)
+  extra_attrs JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 
 CREATE TABLE dealers (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   legacy_mongo_id TEXT UNIQUE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  dealer_code TEXT NOT NULL,
+  code TEXT NOT NULL, -- Brand-scoped unique (brand_id, lower(code))
   name TEXT NOT NULL,
   company_name TEXT,
   business_type TEXT,
   customer_type TEXT,
-  email TEXT,
-  phone TEXT,
+  email TEXT, -- Brand-scoped unique (brand_id, lower(email))
+  phone TEXT, -- Brand-scoped unique (brand_id, btrim(phone))
   address TEXT NOT NULL,
-  region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
-  UNIQUE (brand_id, dealer_code)
+  region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT
 );
 
 CREATE TABLE transporters (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   legacy_mongo_id TEXT UNIQUE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, -- Brand-scoped unique (brand_id, lower(code))
   name TEXT NOT NULL,
   region_ids UUID[] NOT NULL DEFAULT '{}', -- GIN indexed UUIDs referencing custom_metadata(id)
-  email TEXT NOT NULL,
-  phone TEXT,
+  email TEXT NOT NULL, -- Brand-scoped unique (brand_id, lower(email)); shared across brands allowed
+  phone TEXT, -- Brand-scoped unique (brand_id, btrim(phone))
   requirements JSONB NOT NULL DEFAULT '{}'::jsonb
 );
 
@@ -230,7 +239,8 @@ CREATE TABLE return_line_items (
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   invoice_number TEXT, -- Nullable for excess items added during Inspection
   invoice_date DATE,
-  product_sku TEXT NOT NULL,
+  product_code TEXT NOT NULL,
+  unit_price_snapshot NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_price_snapshot >= 0),
   is_excess_item BOOLEAN NOT NULL DEFAULT false,
   init_total_qty INT NOT NULL DEFAULT 0 CHECK (init_total_qty >= 0),
   init_ok_qty INT NOT NULL DEFAULT 0 CHECK (init_ok_qty >= 0),

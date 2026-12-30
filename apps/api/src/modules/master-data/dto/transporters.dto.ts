@@ -11,6 +11,11 @@ import {
 } from 'class-validator';
 
 export class CreateTransporterDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  code?: string;
+
   @IsString()
   @MinLength(2)
   @MaxLength(140)
@@ -38,6 +43,12 @@ export class CreateTransporterDto {
 export class UpdateTransporterDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  code?: string;
+
+  @IsOptional()
+  @IsString()
   @MinLength(2)
   @MaxLength(140)
   name?: string;
@@ -56,7 +67,7 @@ export class UpdateTransporterDto {
   @IsOptional()
   @IsString()
   @MaxLength(32)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsObject()
