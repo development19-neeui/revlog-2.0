@@ -17,6 +17,7 @@ import {
 } from '@angular/forms';
 import {
   ROLE_DISPLAY_LABELS,
+  ROLE_KEYS,
   STAGE_ROLE_KEYS,
   type BrandBusinessUserRecord,
   type CustomMetadataRecord,
@@ -29,13 +30,41 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { BrandUsersApiService } from '../../../core/services/brand-users-api.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { FilterDrawerComponent } from '../../../shared/components/filter-drawer/filter-drawer.component';
+import { SkeletonComponent } from '../../../shared/components/skeleton/skeleton.component';
 import {
   resolveMembershipStatusBadgeClass,
   resolveMembershipStatusDotClass,
 } from '../../../shared/ui/stitch-ui';
 import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
-type QueueFilter = 'ALL' | MembershipStatus;
+export type UserStatusFilter = 'ALL' | MembershipStatus;
+export type BrandAdminFilter = 'ALL' | 'ADMIN_ONLY' | 'NON_ADMIN';
+
+export interface UserDirectoryFilters {
+  status: UserStatusFilter;
+  role: 'ALL' | RoleKey;
+  regionId: string;
+  brandAdmin: BrandAdminFilter;
+}
+
+export function createEmptyUserDirectoryFilters(): UserDirectoryFilters {
+  return {
+    status: 'ALL',
+    role: 'ALL',
+    regionId: '',
+    brandAdmin: 'ALL',
+  };
+}
+
+export function countActiveUserFilters(filters: UserDirectoryFilters): number {
+  let count = 0;
+  if (filters.status !== 'ALL') count += 1;
+  if (filters.role !== 'ALL') count += 1;
+  if (filters.regionId) count += 1;
+  if (filters.brandAdmin !== 'ALL') count += 1;
+  return count;
+}
 
 export function buildPersistedRolesWithLockedGeneral(
   stageRoles: readonly StageRoleKey[],
@@ -54,148 +83,51 @@ export function canToggleCoBrandAdmin(
 @Component({
   selector: 'app-brand-users-queue',
   standalone: true,
-  imports: [DatePipe, FormsModule, ReactiveFormsModule],
+  imports: [
+    DatePipe,
+    FormsModule,
+    ReactiveFormsModule,
+    FilterDrawerComponent,
+    SkeletonComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 class="font-display text-headline-lg text-primary">
-            Users, Roles & Co-Brand Admins
-          </h1>
-          <p class="mt-1 text-body-md text-secondary">
-            Manage brand team members, employee profiles, locked
-            <span class="font-mono">GENERAL</span> Tracker access, stage write roles,
-            and Co-Brand Admin delegation (original Brand Owner is protected).
-          </p>
-        </div>
-
-        <button
-          type="button"
-          [disabled]="loading()"
-          (click)="loadAll()"
-          class="rl-btn-secondary"
-        >
-          <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-            refresh
-          </span>
-          <span>{{ loading() ? 'Refreshing...' : 'Refresh Queue' }}</span>
-        </button>
+      <div>
+        <h1 class="font-display text-headline-lg text-primary">
+          Users, Roles & Co-Brand Admins
+        </h1>
+        <p class="mt-1 text-body-md text-secondary">
+          Manage brand team members, employee profiles, locked
+          <span class="font-mono">GENERAL</span> Tracker access, stage write roles,
+          and Co-Brand Admin delegation (original Brand Owner is protected).
+        </p>
       </div>
 
-      <!-- Stitch 4-Card Bento Summary Strip -->
-      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          type="button"
-          (click)="activeFilter.set('PENDING')"
-          class="rl-card-hero flex flex-col items-start justify-between text-left transition duration-state hover:opacity-95"
+      @if (pendingCount() > 0) {
+        <div
+          role="status"
+          data-testid="pending-users-alert"
+          class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-warn bg-status-warn-bg px-4 py-3 text-body-sm text-status-warn-fg"
         >
-          <div class="flex w-full items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider opacity-90">
-              Pending Requests
-            </span>
-            <span class="material-symbols-outlined text-[20px] opacity-90" aria-hidden="true">
+          <div class="flex items-center gap-2.5">
+            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
               person_add
             </span>
-          </div>
-          <p class="mt-3 font-display text-display-lg tabular-nums">
-            {{ pendingCount() }}
-          </p>
-          <span class="mt-1 text-body-sm opacity-85">Awaiting approval</span>
-        </button>
-
-        <button
-          type="button"
-          (click)="activeFilter.set('APPROVED')"
-          class="rl-card flex flex-col items-start justify-between text-left transition duration-state hover:border-border-strong"
-        >
-          <div class="flex w-full items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-              Approved Members
-            </span>
-            <span class="material-symbols-outlined text-[20px] text-status-ok" aria-hidden="true">
-              how_to_reg
+            <span class="font-semibold">
+              {{ pendingCount() }} pending business user request(s) awaiting approval
             </span>
           </div>
-          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
-            {{ approvedCount() }}
-          </p>
-          <span class="mt-1 text-body-sm text-secondary">Active brand users</span>
-        </button>
-
-        <div class="rl-card flex flex-col items-start justify-between">
-          <div class="flex w-full items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-              Brand Admins
-            </span>
-            <span class="material-symbols-outlined text-[20px] text-accent" aria-hidden="true">
-              admin_panel_settings
-            </span>
-          </div>
-          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
-            {{ brandAdminCount() }}
-          </p>
-          <span class="mt-1 text-body-sm text-secondary">Owner + Co-Brand Admins</span>
-        </div>
-
-        <button
-          type="button"
-          (click)="activeFilter.set('REJECTED')"
-          class="rl-card flex flex-col items-start justify-between text-left transition duration-state hover:border-border-strong"
-        >
-          <div class="flex w-full items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-              Declined / Revoked
-            </span>
-            <span class="material-symbols-outlined text-[20px] text-status-danger" aria-hidden="true">
-              person_off
-            </span>
-          </div>
-          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
-            {{ rejectedCount() }}
-          </p>
-          <span class="mt-1 text-body-sm text-secondary">Blocked from brand access</span>
-        </button>
-      </div>
-
-      <!-- Filter Pills & Search Bar -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap gap-2">
-          @for (tab of filterTabs; track tab) {
-            <button
-              type="button"
-              (click)="activeFilter.set(tab)"
-              [class]="
-                activeFilter() === tab
-                  ? 'rl-filter-pill rl-filter-pill-active'
-                  : 'rl-filter-pill'
-              "
-            >
-              <span>{{ tab }}</span>
-              <span class="font-mono text-mono-sm opacity-80">
-                {{ countForTab(tab) }}
-              </span>
-            </button>
-          }
-        </div>
-
-        <div class="relative w-full sm:w-72">
-          <span
-            class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
-            aria-hidden="true"
+          <button
+            type="button"
+            data-testid="view-pending-users-btn"
+            (click)="viewPendingRequests()"
+            class="rl-btn-secondary px-3.5 py-1.5 text-label-sm font-semibold"
           >
-            search
-          </span>
-          <input
-            type="search"
-            aria-label="Search brand users"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="searchQuery.set($event)"
-            placeholder="Search code, name, email, or dept..."
-            class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
-          />
+            View Pending
+          </button>
         </div>
-      </div>
+      }
 
       @if (errorMessage()) {
         <div
@@ -221,109 +153,348 @@ export function canToggleCoBrandAdmin(
         </div>
       }
 
-      <div class="space-y-4">
-        @for (user of filteredUsers(); track user.userId) {
-          <article class="rl-card">
-            <div class="flex flex-wrap items-start justify-between gap-4">
-              <div class="flex items-start gap-3.5">
-                <div
-                  class="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border bg-elevated font-display text-label-lg font-bold text-primary"
+      <!-- Uniform Users Directory Table Card -->
+      <div class="rl-card p-0">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="relative w-full sm:w-72">
+              <span
+                class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+                aria-hidden="true"
+              >
+                search
+              </span>
+              <input
+                type="search"
+                aria-label="Search brand users"
+                [ngModel]="searchQuery()"
+                (ngModelChange)="searchQuery.set($event)"
+                placeholder="Search code, name, email, or dept..."
+                class="min-h-touch w-full rounded-full border border-border bg-elevated pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              data-testid="open-users-filter-btn"
+              (click)="openFilterDrawer()"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                tune
+              </span>
+              <span>Filter</span>
+              @if (activeFilterCount() > 0) {
+                <span
+                  data-testid="users-filter-badge"
+                  class="rl-badge-info font-mono text-mono-sm"
                 >
-                  {{ user.fullName.slice(0, 2).toUpperCase() }}
-                </div>
-                <div>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <h2 class="font-display text-title-md text-primary">
-                      {{ user.fullName }}
-                    </h2>
-                    @if (user.code) {
-                      <span class="rl-badge-neutral font-mono text-mono-sm">
-                        {{ user.code }}
-                      </span>
-                    }
-                    <span [class]="membershipBadgeClass(user.membershipStatus)">
-                      <span [class]="membershipDotClass(user.membershipStatus)"></span>
-                      <span>{{ user.membershipStatus }}</span>
-                    </span>
-                    @if (user.isBrandOwner) {
-                      <span
-                        data-testid="locked-brand-owner-badge"
-                        class="rl-badge-warn"
-                      >
-                        <span class="material-symbols-outlined text-[14px]" aria-hidden="true">
-                          lock
+                  {{ activeFilterCount() }}
+                </span>
+              }
+            </button>
+
+            <span class="rl-badge-neutral font-mono text-mono-sm">
+              {{ filteredUsers().length }} User(s)
+            </span>
+          </div>
+        </div>
+
+        <div class="rl-table-wrap rounded-t-none border-0 shadow-none">
+          @if (loading()) {
+            <app-skeleton variant="table" [rows]="5" [columns]="6" />
+          } @else {
+            <table class="min-w-full divide-y divide-border">
+              <thead class="bg-elevated">
+                <tr>
+                  <th class="rl-th">Code</th>
+                  <th class="rl-th">User & Contact</th>
+                  <th class="rl-th">{{ regionAlias() }} & Dept</th>
+                  <th class="rl-th">Status</th>
+                  <th class="rl-th">Roles & Access</th>
+                  <th class="rl-th text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-border">
+                @for (user of filteredUsers(); track user.userId) {
+                  <tr class="transition-colors duration-state hover:bg-elevated/60">
+                    <td class="rl-td">
+                      @if (user.code) {
+                        <span class="rl-badge-info font-mono text-mono-sm">
+                          {{ user.code }}
                         </span>
-                        <span>Brand Owner</span>
-                      </span>
-                    } @else if (user.isBrandAdmin) {
-                      <span data-testid="co-brand-admin-badge" class="rl-badge-info">
-                        Co-Brand Admin
-                      </span>
-                    }
-                  </div>
+                      } @else {
+                        <span class="font-mono text-mono-sm text-muted">Pending</span>
+                      }
+                    </td>
 
-                  <p class="mt-1 font-mono text-mono-md text-secondary">
-                    {{ user.email }}
-                    @if (user.phone) {
-                      <span> • {{ user.phone }}</span>
-                    }
-                  </p>
+                    <td class="rl-td">
+                      <p class="font-display text-title-md text-primary">
+                        {{ user.fullName }}
+                      </p>
+                      <p class="mt-0.5 font-mono text-mono-sm text-secondary">
+                        {{ user.email }}
+                      </p>
+                      @if (user.phone) {
+                        <p class="mt-0.5 font-mono text-mono-sm text-muted">
+                          {{ user.phone }}
+                        </p>
+                      }
+                    </td>
 
-                  <div class="mt-1 flex flex-wrap items-center gap-2 text-body-sm text-muted">
-                    @if (user.regionLabel) {
-                      <span>{{ regionAlias() }}: <strong class="text-secondary">{{ user.regionLabel }}</strong></span>
-                      <span>•</span>
-                    }
-                    @if (user.department || user.function || user.designation) {
-                      <span>
-                        {{ user.designation || 'Member' }}
-                        @if (user.department) {
-                          <span> ({{ user.department }}{{ user.function ? ' / ' + user.function : '' }})</span>
+                    <td class="rl-td">
+                      @if (user.regionLabel) {
+                        <span class="rl-badge-neutral">{{ user.regionLabel }}</span>
+                      } @else {
+                        <span class="text-body-sm text-muted">—</span>
+                      }
+                      @if (user.department || user.designation) {
+                        <p class="mt-1 text-body-sm text-secondary">
+                          {{ user.designation || user.department }}
+                          @if (user.designation && user.department) {
+                            <span class="text-muted"> • {{ user.department }}</span>
+                          }
+                        </p>
+                      }
+                      <p class="mt-0.5 font-mono text-mono-sm text-muted">
+                        Joined {{ user.joinedAt | date: 'mediumDate' }}
+                      </p>
+                    </td>
+
+                    <td class="rl-td">
+                      <span [class]="membershipBadgeClass(user.membershipStatus)">
+                        <span [class]="membershipDotClass(user.membershipStatus)"></span>
+                        <span>{{ formatStatusLabel(user.membershipStatus) }}</span>
+                      </span>
+                    </td>
+
+                    <td class="rl-td">
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        @if (user.isBrandOwner) {
+                          <span
+                            data-testid="locked-brand-owner-badge"
+                            class="rl-badge-warn"
+                          >
+                            <span
+                              class="material-symbols-outlined text-[14px]"
+                              aria-hidden="true"
+                            >
+                              lock
+                            </span>
+                            <span>Brand Owner</span>
+                          </span>
+                        } @else if (user.isBrandAdmin) {
+                          <span
+                            data-testid="co-brand-admin-badge"
+                            class="rl-badge-info"
+                          >
+                            Co-Brand Admin
+                          </span>
                         }
-                      </span>
-                      <span>•</span>
-                    }
-                    <span class="font-mono text-mono-sm">
-                      Joined {{ user.joinedAt | date: 'mediumDate' }}
-                    </span>
-                  </div>
+
+                        @if (user.membershipStatus === 'APPROVED') {
+                          <span class="rl-badge-neutral font-mono text-mono-sm">
+                            GENERAL
+                          </span>
+                          @if (countStageRoles(user) > 0) {
+                            <span class="rl-badge-neutral">
+                              +{{ countStageRoles(user) }} Stage Role(s)
+                            </span>
+                          }
+                        } @else {
+                          <span class="text-body-sm text-muted">
+                            No active access
+                          </span>
+                        }
+                      </div>
+                    </td>
+
+                    <td class="rl-td text-right">
+                      <button
+                        type="button"
+                        [attr.data-testid]="'manage-user-btn-' + user.userId"
+                        (click)="openManageModal(user)"
+                        [class]="
+                          user.membershipStatus === 'PENDING' &&
+                          !authService.isReadOnlyBrandView()
+                            ? 'rl-btn-primary px-3.5 py-1.5 text-label-sm'
+                            : 'rl-btn-secondary px-3.5 py-1.5 text-label-sm'
+                        "
+                      >
+                        {{
+                          user.membershipStatus === 'PENDING' &&
+                          !authService.isReadOnlyBrandView()
+                            ? 'Review'
+                            : 'Edit'
+                        }}
+                      </button>
+                    </td>
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td
+                      colspan="6"
+                      class="px-4 py-12 text-center text-body-md text-muted"
+                    >
+                      No users found matching the selected criteria.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
+      </div>
+
+      <!-- Right-Side Filter Drawer -->
+      <app-filter-drawer
+        [open]="filterDrawerOpen()"
+        title="Filter Users"
+        subtitle="Filter brand members by approval status, role, region, and admin access."
+        [activeCount]="activeFilterCount()"
+        (closed)="filterDrawerOpen.set(false)"
+        (applied)="applyFilters()"
+        (cleared)="clearFilters()"
+      >
+        <div>
+          <label for="usrFltStatus" class="rl-label">Status</label>
+          <select
+            id="usrFltStatus"
+            [ngModel]="draftFilters().status"
+            (ngModelChange)="patchDraftFilter('status', $event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="PENDING">Pending</option>
+            <option value="APPROVED">Approved</option>
+            <option value="REJECTED">Rejected</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="usrFltRole" class="rl-label">Assigned Role</label>
+          <select
+            id="usrFltRole"
+            [ngModel]="draftFilters().role"
+            (ngModelChange)="patchDraftFilter('role', $event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="ALL">All Roles</option>
+            @for (rk of allRoleKeys; track rk) {
+              <option [value]="rk">{{ roleLabels[rk] }}</option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="usrFltRegion" class="rl-label">{{ regionAlias() }}</label>
+          @if (loadingRegions()) {
+            <div class="mt-1.5"><app-skeleton variant="select" /></div>
+          } @else {
+            <select
+              id="usrFltRegion"
+              [ngModel]="draftFilters().regionId"
+              (ngModelChange)="patchDraftFilter('regionId', $event)"
+              class="rl-input mt-1.5"
+            >
+              <option value="">All {{ regionAlias() }}</option>
+              @for (r of activeRegions(); track r.id) {
+                <option [value]="r.id">{{ r.metaValue }}</option>
+              }
+            </select>
+          }
+        </div>
+
+        <div>
+          <label for="usrFltAdmin" class="rl-label">Brand Admin Access</label>
+          <select
+            id="usrFltAdmin"
+            [ngModel]="draftFilters().brandAdmin"
+            (ngModelChange)="patchDraftFilter('brandAdmin', $event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="ALL">All Users</option>
+            <option value="ADMIN_ONLY">Brand Owners & Co-Brand Admins</option>
+            <option value="NON_ADMIN">Standard Business Users</option>
+          </select>
+        </div>
+      </app-filter-drawer>
+
+      <!-- Unified "Manage User" Modal -->
+      @if (managingUser(); as target) {
+        <div
+          role="dialog"
+          aria-modal="true"
+          data-testid="manage-user-modal"
+          class="fixed inset-0 z-50 flex items-center justify-center bg-app/80 p-4 backdrop-blur-sm"
+        >
+          <form
+            [formGroup]="profileForm"
+            (ngSubmit)="onSaveManagedUser()"
+            class="rl-card max-h-[92vh] w-full max-w-2xl space-y-5 overflow-y-auto shadow-modal sm:p-7"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h2 class="font-display text-headline-md text-primary">
+                    Manage User — {{ target.fullName }}
+                  </h2>
+                  <span [class]="membershipBadgeClass(target.membershipStatus)">
+                    <span [class]="membershipDotClass(target.membershipStatus)"></span>
+                    <span>{{ formatStatusLabel(target.membershipStatus) }}</span>
+                  </span>
                 </div>
+                <p class="mt-1 font-mono text-mono-sm text-muted">
+                  {{ target.email }}
+                </p>
               </div>
 
-              <div class="flex flex-wrap items-center gap-2">
-                @if (!authService.isReadOnlyBrandView()) {
-                  <button
-                    type="button"
-                    (click)="openProfileModal(user)"
-                    class="rl-btn-secondary px-3.5 py-1.5 text-label-sm"
-                  >
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      edit
-                    </span>
-                    <span>Edit Profile</span>
-                  </button>
-                }
+              <button
+                type="button"
+                (click)="closeManageModal()"
+                class="rl-btn-secondary px-3.5 py-1 text-label-sm"
+              >
+                Close
+              </button>
+            </div>
 
-                @if (user.membershipStatus === 'PENDING') {
+            <!-- Pending Approval Decision Banner -->
+            @if (target.membershipStatus === 'PENDING') {
+              <div
+                class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-status-warn bg-status-warn-bg p-4"
+              >
+                <div>
+                  <p class="text-label-lg font-semibold text-status-warn-fg">
+                    Pending Onboarding Request
+                  </p>
+                  <p class="mt-0.5 text-body-sm text-status-warn-fg">
+                    Configure profile details and roles below, then Approve or Reject.
+                  </p>
+                </div>
+                <div class="flex items-center gap-2">
                   <button
                     type="button"
+                    data-testid="approve-user-btn"
                     [disabled]="
-                      authService.isReadOnlyBrandView() || busyUserId() === user.userId
+                      authService.isReadOnlyBrandView() ||
+                      busyUserId() === target.userId
                     "
-                    (click)="onApproveUser(user)"
+                    (click)="onApproveUser(target)"
                     class="rl-btn-tonal-ok"
                   >
                     <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
                       check_circle
                     </span>
-                    <span>Approve User</span>
+                    <span>Approve</span>
                   </button>
                   <button
                     type="button"
+                    data-testid="reject-user-btn"
                     [disabled]="
-                      authService.isReadOnlyBrandView() || busyUserId() === user.userId
+                      authService.isReadOnlyBrandView() ||
+                      busyUserId() === target.userId
                     "
-                    (click)="onRejectUser(user)"
+                    (click)="onRejectUser(target)"
                     class="rl-btn-tonal-danger"
                   >
                     <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
@@ -331,220 +502,255 @@ export function canToggleCoBrandAdmin(
                     </span>
                     <span>Reject</span>
                   </button>
-                } @else if (user.membershipStatus === 'APPROVED') {
-                  <button
-                    type="button"
-                    [disabled]="
-                      authService.isReadOnlyBrandView() || busyUserId() === user.userId
-                    "
-                    (click)="onSaveApprovedAccess(user)"
-                    class="rl-btn-primary px-4 py-2 text-label-sm"
-                  >
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      save
-                    </span>
-                    <span>Save Access</span>
-                  </button>
-                  @if (!user.isBrandOwner) {
-                    <button
-                      type="button"
-                      [disabled]="
-                        authService.isReadOnlyBrandView() ||
-                        busyUserId() === user.userId
-                      "
-                      (click)="onRejectUser(user)"
-                      class="rl-btn-tonal-danger"
-                    >
-                      <span>Revoke Access</span>
-                    </button>
-                  }
-                } @else {
-                  <button
-                    type="button"
-                    [disabled]="
-                      authService.isReadOnlyBrandView() || busyUserId() === user.userId
-                    "
-                    (click)="onApproveUser(user)"
-                    class="rl-btn-tonal-ok"
-                  >
-                    <span>Re-Approve User</span>
-                  </button>
-                }
+                </div>
               </div>
+            }
+
+            <!-- Employee Profile Section -->
+            <fieldset class="rl-subpanel space-y-4">
+              <legend class="px-2 text-label-sm font-semibold uppercase tracking-wider text-muted">
+                Employee Profile
+              </legend>
+
+              <div class="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label for="profName" class="rl-label">Full Name *</label>
+                  <input
+                    id="profName"
+                    type="text"
+                    formControlName="fullName"
+                    class="rl-input mt-1.5 bg-surface"
+                  />
+                </div>
+                <div>
+                  <label for="profPhone" class="rl-label">Unique Phone</label>
+                  <input
+                    id="profPhone"
+                    type="tel"
+                    formControlName="phone"
+                    class="rl-input mt-1.5 bg-surface font-mono"
+                  />
+                </div>
+              </div>
+
+              <div class="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label for="profCode" class="rl-label">Employee Code</label>
+                  <input
+                    id="profCode"
+                    type="text"
+                    formControlName="code"
+                    placeholder="Auto USR-XXXX on approval"
+                    class="rl-input mt-1.5 bg-surface font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label for="profRegion" class="rl-label">{{ regionAlias() }}</label>
+                  @if (loadingRegions()) {
+                    <div class="mt-1.5"><app-skeleton variant="select" /></div>
+                  } @else {
+                    <select
+                      id="profRegion"
+                      formControlName="regionId"
+                      class="rl-input mt-1.5 bg-surface"
+                    >
+                      <option value="">-- Unassigned --</option>
+                      @for (r of activeRegions(); track r.id) {
+                        <option [value]="r.id">{{ r.metaValue }}</option>
+                      }
+                    </select>
+                  }
+                </div>
+              </div>
+
+              <div class="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label for="profDept" class="rl-label">Department</label>
+                  <input
+                    id="profDept"
+                    type="text"
+                    formControlName="department"
+                    class="rl-input mt-1.5 bg-surface"
+                  />
+                </div>
+                <div>
+                  <label for="profFunc" class="rl-label">Function</label>
+                  <input
+                    id="profFunc"
+                    type="text"
+                    formControlName="function"
+                    class="rl-input mt-1.5 bg-surface"
+                  />
+                </div>
+                <div>
+                  <label for="profDesig" class="rl-label">Designation</label>
+                  <input
+                    id="profDesig"
+                    type="text"
+                    formControlName="designation"
+                    class="rl-input mt-1.5 bg-surface"
+                  />
+                </div>
+              </div>
+            </fieldset>
+
+            <!-- Brand Admin Access Delegation -->
+            <div class="rl-subpanel flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div class="flex items-center gap-2">
+                  <p class="text-label-lg font-semibold text-primary">
+                    Brand Admin Access
+                  </p>
+                  @if (target.isBrandOwner) {
+                    <span
+                      data-testid="modal-brand-owner-badge"
+                      class="rl-badge-warn"
+                    >
+                      <span
+                        class="material-symbols-outlined text-[14px]"
+                        aria-hidden="true"
+                      >
+                        lock
+                      </span>
+                      <span>Brand Owner</span>
+                    </span>
+                  }
+                </div>
+                <p class="mt-0.5 text-body-sm text-secondary">
+                  Grants Co-Brand Admin governance over Master Data, Users, DOA, and TAT.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                data-testid="brand-admin-toggle"
+                [disabled]="!canToggleAdmin(target) || busyUserId() === target.userId"
+                (click)="onToggleBrandAdmin(target)"
+                [attr.aria-pressed]="getDraftBrandAdmin(target)"
+                [class]="
+                  getDraftBrandAdmin(target)
+                    ? 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-accent bg-accent px-4 py-1.5 text-label-sm font-semibold text-accent-contrast transition duration-state disabled:opacity-75'
+                    : 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-border bg-surface px-4 py-1.5 text-label-sm font-semibold text-secondary transition duration-state hover:border-border-strong hover:text-primary disabled:opacity-60'
+                "
+              >
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
+                  {{
+                    target.isBrandOwner
+                      ? 'lock'
+                      : getDraftBrandAdmin(target)
+                        ? 'verified_user'
+                        : 'admin_panel_settings'
+                  }}
+                </span>
+                <span>
+                  {{
+                    target.isBrandOwner
+                      ? 'Brand Admin Access (Owner Locked)'
+                      : getDraftBrandAdmin(target)
+                        ? 'Brand Admin Access: Enabled'
+                        : 'Grant Brand Admin Access'
+                  }}
+                </span>
+              </button>
             </div>
 
-            <div class="mt-5 border-t border-border pt-4">
-              <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-                <p class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-                  Admin Delegation, Tracker Access & Stage Write Roles
-                </p>
+            <!-- Stage Write Roles + Locked Default GENERAL Role -->
+            <div class="rl-subpanel space-y-3">
+              <p class="text-label-sm font-semibold uppercase tracking-wider text-muted">
+                Tracker Access & Stage Write Roles
+              </p>
 
-                <!-- Brand Admin Access Toggle (Locked for Original Brand Owner) -->
-                <button
-                  type="button"
-                  data-testid="brand-admin-toggle"
-                  [disabled]="!canToggleAdmin(user) || busyUserId() === user.userId"
-                  (click)="onToggleBrandAdmin(user)"
-                  [attr.aria-pressed]="getDraftBrandAdmin(user)"
-                  [class]="
-                    getDraftBrandAdmin(user)
-                      ? 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-accent bg-accent px-3.5 py-1.5 text-label-sm font-semibold text-accent-contrast transition duration-state disabled:opacity-75'
-                      : 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 py-1.5 text-label-sm font-semibold text-secondary transition duration-state hover:border-border-strong hover:text-primary disabled:opacity-60'
-                  "
-                >
-                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
-                    {{
-                      user.isBrandOwner
-                        ? 'lock'
-                        : getDraftBrandAdmin(user)
-                          ? 'verified_user'
-                          : 'admin_panel_settings'
-                    }}
-                  </span>
-                  <span>
-                    {{
-                      user.isBrandOwner
-                        ? 'Brand Admin Access (Owner Locked)'
-                        : getDraftBrandAdmin(user)
-                          ? 'Brand Admin Access: Enabled'
-                          : 'Grant Brand Admin Access'
-                    }}
-                  </span>
-                </button>
-              </div>
-
-              <div class="flex flex-wrap gap-2">
-                <!-- Locked Default GENERAL Role Badge -->
-                <span
+              <div class="grid gap-2.5 sm:grid-cols-2">
+                <!-- Locked GENERAL Checkbox Row -->
+                <label
                   data-testid="locked-general-role"
                   aria-disabled="true"
-                  title="Assigned automatically to every approved user for Read-Only Tracker visibility"
-                  class="inline-flex min-h-touch items-center gap-1.5 rounded-full border border-status-info bg-status-info-bg px-3.5 py-1.5 text-label-sm font-semibold text-status-info-fg"
+                  class="flex min-h-touch items-center gap-2.5 rounded-lg border border-status-info bg-status-info-bg px-3.5 py-2 text-label-sm font-semibold text-status-info-fg"
                 >
+                  <input
+                    type="checkbox"
+                    checked
+                    disabled
+                    class="h-4 w-4 rounded accent-accent"
+                  />
                   <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
                     lock
                   </span>
                   <span>GENERAL (Default — Read-Only Tracker)</span>
-                </span>
+                </label>
 
-                <!-- 7 Optional Stage Roles -->
                 @for (role of stageRoles; track role) {
-                  <button
-                    type="button"
-                    [disabled]="authService.isReadOnlyBrandView()"
-                    (click)="toggleDraftStageRole(user.userId, role)"
-                    [attr.aria-pressed]="hasDraftStageRole(user.userId, role)"
-                    [class]="
-                      hasDraftStageRole(user.userId, role)
-                        ? 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-brand bg-brand px-3.5 py-1.5 text-label-sm font-semibold text-brand-contrast transition duration-state disabled:opacity-60'
-                        : 'inline-flex min-h-touch items-center gap-1.5 rounded-full border border-border bg-elevated px-3.5 py-1.5 text-label-sm font-medium text-secondary transition duration-state hover:border-border-strong hover:text-primary disabled:opacity-60'
-                    "
+                  <label
+                    class="flex min-h-touch cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-surface px-3.5 py-2 text-label-sm font-medium text-primary transition hover:border-border-strong"
                   >
-                    <span class="material-symbols-outlined text-[16px]" aria-hidden="true">
-                      {{ hasDraftStageRole(user.userId, role) ? 'check' : 'add' }}
-                    </span>
+                    <input
+                      type="checkbox"
+                      [checked]="hasDraftStageRole(target.userId, role)"
+                      [disabled]="authService.isReadOnlyBrandView()"
+                      (change)="toggleDraftStageRole(target.userId, role)"
+                      class="h-4 w-4 rounded border-border accent-accent"
+                    />
                     <span>{{ roleLabels[role] }}</span>
-                  </button>
+                  </label>
                 }
               </div>
             </div>
-          </article>
-        } @empty {
-          <div class="rl-card py-12 text-center text-body-md text-muted">
-            {{
-              loading()
-                ? 'Loading Brand Users...'
-                : 'No users found for this filter.'
-            }}
-          </div>
-        }
-      </div>
 
-      <!-- Edit User Organization Profile Modal -->
-      @if (editingProfileUser(); as target) {
-        <div
-          role="dialog"
-          aria-modal="true"
-          class="fixed inset-0 z-50 flex items-center justify-center bg-app/80 p-4 backdrop-blur-sm"
-        >
-          <form
-            [formGroup]="profileForm"
-            (ngSubmit)="onSaveProfile()"
-            class="rl-card max-h-[90vh] w-full max-w-xl space-y-4 overflow-y-auto shadow-modal sm:p-7"
-          >
-            <div>
-              <h2 class="font-display text-headline-md text-primary">
-                Edit Profile — {{ target.fullName }}
-              </h2>
-              <p class="mt-0.5 font-mono text-mono-sm text-muted">
-                {{ target.email }}
-              </p>
-            </div>
-
-            <div class="grid gap-4 sm:grid-cols-2">
+            <!-- Modal Footer Actions -->
+            <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2">
               <div>
-                <label for="profName" class="rl-label">Full Name *</label>
-                <input id="profName" type="text" formControlName="fullName" class="rl-input mt-1.5" />
-              </div>
-              <div>
-                <label for="profPhone" class="rl-label">Unique Phone</label>
-                <input id="profPhone" type="tel" formControlName="phone" class="rl-input mt-1.5 font-mono" />
-              </div>
-            </div>
-
-            <div class="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label for="profCode" class="rl-label">Employee Code</label>
-                <input
-                  id="profCode"
-                  type="text"
-                  formControlName="code"
-                  placeholder="USR-0001"
-                  class="rl-input mt-1.5 font-mono"
-                />
+                @if (
+                  target.membershipStatus === 'APPROVED' &&
+                  !target.isBrandOwner &&
+                  !authService.isReadOnlyBrandView()
+                ) {
+                  <button
+                    type="button"
+                    [disabled]="busyUserId() === target.userId"
+                    (click)="onRejectUser(target)"
+                    class="rl-btn-tonal-danger"
+                  >
+                    Revoke Access
+                  </button>
+                } @else if (
+                  target.membershipStatus === 'REJECTED' &&
+                  !authService.isReadOnlyBrandView()
+                ) {
+                  <button
+                    type="button"
+                    [disabled]="busyUserId() === target.userId"
+                    (click)="onApproveUser(target)"
+                    class="rl-btn-tonal-ok"
+                  >
+                    Re-Approve User
+                  </button>
+                }
               </div>
 
-              <div>
-                <label for="profRegion" class="rl-label">{{ regionAlias() }}</label>
-                <select id="profRegion" formControlName="regionId" class="rl-input mt-1.5">
-                  <option value="">-- Unassigned --</option>
-                  @for (r of activeRegions(); track r.id) {
-                    <option [value]="r.id">{{ r.metaValue }}</option>
-                  }
-                </select>
+              <div class="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  (click)="closeManageModal()"
+                  class="rl-btn-secondary"
+                >
+                  Cancel
+                </button>
+                @if (!authService.isReadOnlyBrandView()) {
+                  <button
+                    type="submit"
+                    data-testid="save-managed-user-btn"
+                    [disabled]="busyUserId() === target.userId || savingProfile()"
+                    class="rl-btn-primary"
+                  >
+                    {{
+                      savingProfile() || busyUserId() === target.userId
+                        ? 'Saving...'
+                        : 'Save Changes'
+                    }}
+                  </button>
+                }
               </div>
-            </div>
-
-            <div class="grid gap-4 sm:grid-cols-3">
-              <div>
-                <label for="profDept" class="rl-label">Department</label>
-                <input id="profDept" type="text" formControlName="department" class="rl-input mt-1.5" />
-              </div>
-              <div>
-                <label for="profFunc" class="rl-label">Function</label>
-                <input id="profFunc" type="text" formControlName="function" class="rl-input mt-1.5" />
-              </div>
-              <div>
-                <label for="profDesig" class="rl-label">Designation</label>
-                <input id="profDesig" type="text" formControlName="designation" class="rl-input mt-1.5" />
-              </div>
-            </div>
-
-            <div class="flex justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                (click)="editingProfileUser.set(null)"
-                class="rl-btn-secondary"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                [disabled]="savingProfile()"
-                class="rl-btn-primary"
-              >
-                {{ savingProfile() ? 'Saving...' : 'Save Profile' }}
-              </button>
             </div>
           </form>
         </div>
@@ -557,34 +763,48 @@ export class BrandUsersQueueComponent implements OnInit {
   private readonly brandUsersApi = inject(BrandUsersApiService);
   private readonly masterDataApi = inject(MasterDataApiService);
 
+  readonly allRoleKeys: readonly RoleKey[] = ROLE_KEYS;
   readonly stageRoles: readonly StageRoleKey[] = STAGE_ROLE_KEYS;
   readonly roleLabels = ROLE_DISPLAY_LABELS;
-  readonly filterTabs: readonly QueueFilter[] = [
-    'ALL',
-    'PENDING',
-    'APPROVED',
-    'REJECTED',
-  ];
 
-  readonly activeFilter = signal<QueueFilter>('ALL');
   readonly searchQuery = signal<string>('');
+  readonly filterDrawerOpen = signal<boolean>(false);
+  readonly appliedFilters = signal<UserDirectoryFilters>(
+    createEmptyUserDirectoryFilters(),
+  );
+  readonly draftFilters = signal<UserDirectoryFilters>(
+    createEmptyUserDirectoryFilters(),
+  );
+
   readonly users = signal<BrandBusinessUserRecord[]>([]);
   readonly groupSettings = signal<MetadataGroupSettingDto[]>([]);
   readonly activeRegions = signal<CustomMetadataRecord[]>([]);
   readonly draftStageRolesByUser = signal<Record<string, StageRoleKey[]>>({});
   readonly draftBrandAdminByUser = signal<Record<string, boolean>>({});
   readonly loading = signal<boolean>(false);
+  readonly loadingRegions = signal<boolean>(false);
   readonly busyUserId = signal<string | null>(null);
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
+  private initialLoadStarted = false;
 
-  readonly editingProfileUser = signal<BrandBusinessUserRecord | null>(null);
+  readonly managingUserId = signal<string | null>(null);
   readonly savingProfile = signal<boolean>(false);
+
+  readonly managingUser = computed<BrandBusinessUserRecord | null>(() => {
+    const targetId = this.managingUserId();
+    if (!targetId) return null;
+    return this.users().find((u) => u.userId === targetId) ?? null;
+  });
 
   readonly profileForm = new FormGroup({
     fullName: new FormControl('', {
       nonNullable: true,
-      validators: [Validators.required, Validators.minLength(2), Validators.maxLength(120)],
+      validators: [
+        Validators.required,
+        Validators.minLength(2),
+        Validators.maxLength(120),
+      ],
     }),
     phone: new FormControl('', { nonNullable: true }),
     code: new FormControl('', { nonNullable: true }),
@@ -601,24 +821,29 @@ export class BrandUsersQueueComponent implements OnInit {
   readonly pendingCount = computed<number>(
     () => this.users().filter((u) => u.membershipStatus === 'PENDING').length,
   );
-  readonly approvedCount = computed<number>(
-    () => this.users().filter((u) => u.membershipStatus === 'APPROVED').length,
-  );
-  readonly brandAdminCount = computed<number>(
-    () =>
-      this.users().filter(
-        (u) => u.membershipStatus === 'APPROVED' && u.isBrandAdmin,
-      ).length,
-  );
-  readonly rejectedCount = computed<number>(
-    () => this.users().filter((u) => u.membershipStatus === 'REJECTED').length,
+
+  readonly activeFilterCount = computed<number>(() =>
+    countActiveUserFilters(this.appliedFilters()),
   );
 
   readonly filteredUsers = computed<BrandBusinessUserRecord[]>(() => {
-    const filter = this.activeFilter();
+    const flt = this.appliedFilters();
     const query = this.searchQuery().trim().toLowerCase();
+
     return this.users().filter((u) => {
-      if (filter !== 'ALL' && u.membershipStatus !== filter) {
+      if (flt.status !== 'ALL' && u.membershipStatus !== flt.status) {
+        return false;
+      }
+      if (flt.role !== 'ALL' && !u.roles.includes(flt.role)) {
+        return false;
+      }
+      if (flt.regionId && u.regionId !== flt.regionId) {
+        return false;
+      }
+      if (flt.brandAdmin === 'ADMIN_ONLY' && !u.isBrandAdmin) {
+        return false;
+      }
+      if (flt.brandAdmin === 'NON_ADMIN' && u.isBrandAdmin) {
         return false;
       }
       if (!query) {
@@ -629,6 +854,7 @@ export class BrandUsersQueueComponent implements OnInit {
         u.email.toLowerCase().includes(query) ||
         (u.code ?? '').toLowerCase().includes(query) ||
         (u.department ?? '').toLowerCase().includes(query) ||
+        (u.designation ?? '').toLowerCase().includes(query) ||
         (u.phone ?? '').toLowerCase().includes(query)
       );
     });
@@ -644,14 +870,57 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    void this.loadAll();
+    if (!this.initialLoadStarted) {
+      void this.loadAll();
+    }
   }
 
-  countForTab(tab: QueueFilter): number {
-    if (tab === 'ALL') {
-      return this.users().length;
+  formatStatusLabel(status: MembershipStatus): string {
+    switch (status) {
+      case 'PENDING':
+        return 'Pending';
+      case 'APPROVED':
+        return 'Approved';
+      case 'REJECTED':
+        return 'Rejected';
     }
-    return this.users().filter((u) => u.membershipStatus === tab).length;
+  }
+
+  countStageRoles(user: BrandBusinessUserRecord): number {
+    return user.roles.filter((r) => r !== 'GENERAL').length;
+  }
+
+  viewPendingRequests(): void {
+    const next: UserDirectoryFilters = {
+      ...createEmptyUserDirectoryFilters(),
+      status: 'PENDING',
+    };
+    this.appliedFilters.set(next);
+    this.draftFilters.set(next);
+  }
+
+  openFilterDrawer(): void {
+    this.draftFilters.set({ ...this.appliedFilters() });
+    this.filterDrawerOpen.set(true);
+  }
+
+  patchDraftFilter<K extends keyof UserDirectoryFilters>(
+    key: K,
+    value: UserDirectoryFilters[K],
+  ): void {
+    this.draftFilters.update((prev) => ({ ...prev, [key]: value }));
+  }
+
+  applyFilters(): void {
+    this.appliedFilters.set({ ...this.draftFilters() });
+    this.filterDrawerOpen.set(false);
+  }
+
+  clearFilters(): void {
+    const empty = createEmptyUserDirectoryFilters();
+    this.draftFilters.set(empty);
+    this.appliedFilters.set(empty);
+    this.filterDrawerOpen.set(false);
   }
 
   canToggleAdmin(user: BrandBusinessUserRecord): boolean {
@@ -682,7 +951,6 @@ export class BrandUsersQueueComponent implements OnInit {
       [user.userId]: nextValue,
     }));
 
-    // For PENDING / REJECTED users, persist when "Approve User" is clicked.
     if (user.membershipStatus !== 'APPROVED') {
       return;
     }
@@ -701,7 +969,6 @@ export class BrandUsersQueueComponent implements OnInit {
           : `Revoked Brand Admin access for ${updated.fullName}.`,
       );
     } catch (err) {
-      // Revert optimistic UI toggle on backend/RLS error
       this.draftBrandAdminByUser.update((prev) => ({
         ...prev,
         [user.userId]: user.isBrandAdmin,
@@ -715,6 +982,7 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   async loadAll(): Promise<void> {
+    this.initialLoadStarted = true;
     if (this.authService.isSuperAdmin() && !this.authService.selectedBrandOverrideId()) {
       this.users.set([]);
       return;
@@ -723,6 +991,7 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   async loadRegionsAndAliases(): Promise<void> {
+    this.loadingRegions.set(true);
     try {
       const [groups, regions] = await Promise.all([
         firstValueFrom(this.masterDataApi.listGroupSettings()),
@@ -732,10 +1001,13 @@ export class BrandUsersQueueComponent implements OnInit {
       this.activeRegions.set(regions);
     } catch {
       // Optional metadata enrichment
+    } finally {
+      this.loadingRegions.set(false);
     }
   }
 
   async loadUsers(): Promise<void> {
+    this.initialLoadStarted = true;
     if (this.authService.isSuperAdmin() && !this.authService.selectedBrandOverrideId()) {
       this.users.set([]);
       return;
@@ -766,6 +1038,28 @@ export class BrandUsersQueueComponent implements OnInit {
     }
   }
 
+  openManageModal(user: BrandBusinessUserRecord): void {
+    this.managingUserId.set(user.userId);
+    this.profileForm.reset({
+      fullName: user.fullName,
+      phone: user.phone ?? '',
+      code: user.code ?? '',
+      regionId: user.regionId ?? '',
+      department: user.department ?? '',
+      function: user.function ?? '',
+      designation: user.designation ?? '',
+    });
+    if (this.authService.isReadOnlyBrandView()) {
+      this.profileForm.disable({ emitEvent: false });
+    } else {
+      this.profileForm.enable({ emitEvent: false });
+    }
+  }
+
+  closeManageModal(): void {
+    this.managingUserId.set(null);
+  }
+
   getDraftStageRoles(userId: string): StageRoleKey[] {
     return this.draftStageRolesByUser()[userId] ?? [];
   }
@@ -792,6 +1086,9 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   async onApproveUser(user: BrandBusinessUserRecord): Promise<void> {
+    if (this.authService.isReadOnlyBrandView()) {
+      return;
+    }
     const roles = buildPersistedRolesWithLockedGeneral(
       this.getDraftStageRoles(user.userId),
     );
@@ -802,15 +1099,33 @@ export class BrandUsersQueueComponent implements OnInit {
     this.successMessage.set(null);
 
     try {
-      const updated = await firstValueFrom(
+      const decided = await firstValueFrom(
         this.brandUsersApi.decideUser(user.userId, {
           status: 'APPROVED',
           roles,
           is_brand_admin: isBrandAdmin,
         }),
       );
-      this.replaceUserRecord(updated);
-      this.successMessage.set(`Approved ${updated.fullName}.`);
+      this.replaceUserRecord(decided);
+
+      if (this.managingUserId() === user.userId && this.profileForm.valid) {
+        const raw = this.profileForm.getRawValue();
+        const updatedProfile = await firstValueFrom(
+          this.brandUsersApi.updateUser(user.userId, {
+            fullName: raw.fullName.trim(),
+            phone: raw.phone.trim(),
+            code: raw.code.trim() || undefined,
+            regionId: raw.regionId ? raw.regionId : null,
+            department: raw.department.trim(),
+            function: raw.function.trim(),
+            designation: raw.designation.trim(),
+          }),
+        );
+        this.replaceUserRecord(updatedProfile);
+      }
+
+      this.closeManageModal();
+      this.successMessage.set(`Approved ${decided.fullName}.`);
     } catch (err) {
       this.draftBrandAdminByUser.update((prev) => ({
         ...prev,
@@ -825,7 +1140,7 @@ export class BrandUsersQueueComponent implements OnInit {
   }
 
   async onRejectUser(user: BrandBusinessUserRecord): Promise<void> {
-    if (user.isBrandOwner) {
+    if (user.isBrandOwner || this.authService.isReadOnlyBrandView()) {
       return;
     }
     this.busyUserId.set(user.userId);
@@ -839,6 +1154,7 @@ export class BrandUsersQueueComponent implements OnInit {
         }),
       );
       this.replaceUserRecord(updated);
+      this.closeManageModal();
       this.successMessage.set(`Updated ${updated.fullName} status to REJECTED.`);
     } catch (err) {
       this.errorMessage.set(
@@ -849,52 +1165,12 @@ export class BrandUsersQueueComponent implements OnInit {
     }
   }
 
-  async onSaveApprovedAccess(user: BrandBusinessUserRecord): Promise<void> {
-    const roles = buildPersistedRolesWithLockedGeneral(
-      this.getDraftStageRoles(user.userId),
-    );
-    const isBrandAdmin = this.getDraftBrandAdmin(user);
-
-    this.busyUserId.set(user.userId);
-    this.errorMessage.set(null);
-    this.successMessage.set(null);
-
-    try {
-      const updated = await firstValueFrom(
-        this.brandUsersApi.updateUser(user.userId, {
-          roles,
-          is_brand_admin: isBrandAdmin,
-        }),
-      );
-      this.replaceUserRecord(updated);
-      this.successMessage.set(`Saved roles & admin access for ${updated.fullName}.`);
-    } catch (err) {
-      // Revert local draft state back to server-persisted record on failure
-      this.replaceUserRecord(user);
-      this.errorMessage.set(this.extractApiMessage(err, 'Failed to update access'));
-    } finally {
-      this.busyUserId.set(null);
-    }
-  }
-
-  openProfileModal(user: BrandBusinessUserRecord): void {
-    this.editingProfileUser.set(user);
-    this.profileForm.reset({
-      fullName: user.fullName,
-      phone: user.phone ?? '',
-      code: user.code ?? '',
-      regionId: user.regionId ?? '',
-      department: user.department ?? '',
-      function: user.function ?? '',
-      designation: user.designation ?? '',
-    });
-  }
-
-  async onSaveProfile(): Promise<void> {
-    const target = this.editingProfileUser();
-    if (!target) {
+  async onSaveManagedUser(): Promise<void> {
+    const target = this.managingUser();
+    if (!target || this.authService.isReadOnlyBrandView()) {
       return;
     }
+
     this.profileForm.markAllAsTouched();
     if (this.profileForm.invalid) {
       return;
@@ -905,6 +1181,17 @@ export class BrandUsersQueueComponent implements OnInit {
     this.successMessage.set(null);
 
     const raw = this.profileForm.getRawValue();
+    const roles =
+      target.membershipStatus === 'APPROVED'
+        ? buildPersistedRolesWithLockedGeneral(
+            this.getDraftStageRoles(target.userId),
+          )
+        : undefined;
+    const isBrandAdmin =
+      target.membershipStatus === 'APPROVED'
+        ? this.getDraftBrandAdmin(target)
+        : undefined;
+
     try {
       const updated = await firstValueFrom(
         this.brandUsersApi.updateUser(target.userId, {
@@ -915,13 +1202,18 @@ export class BrandUsersQueueComponent implements OnInit {
           department: raw.department.trim(),
           function: raw.function.trim(),
           designation: raw.designation.trim(),
+          ...(roles ? { roles } : {}),
+          ...(isBrandAdmin !== undefined ? { is_brand_admin: isBrandAdmin } : {}),
         }),
       );
       this.replaceUserRecord(updated);
-      this.editingProfileUser.set(null);
-      this.successMessage.set(`Updated profile for ${updated.fullName}.`);
+      this.closeManageModal();
+      this.successMessage.set(`Saved user settings for ${updated.fullName}.`);
     } catch (err) {
-      this.errorMessage.set(this.extractApiMessage(err, 'Failed to update profile'));
+      this.replaceUserRecord(target);
+      this.errorMessage.set(
+        this.extractApiMessage(err, 'Failed to save user changes'),
+      );
     } finally {
       this.savingProfile.set(false);
     }

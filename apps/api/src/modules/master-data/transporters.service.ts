@@ -39,6 +39,7 @@ interface TransporterRow {
   email: string;
   phone: string | null;
   requirements: Record<string, unknown> | null;
+  status: boolean;
   legacy_mongo_id: string | null;
   created_at: string;
   updated_at: string;
@@ -51,6 +52,12 @@ export const TRANSPORTER_TEMPLATE_HEADERS = [
   'Phone',
   'Regions',
   'Requirements',
+  'Status',
+] as const;
+
+export const TRANSPORTER_DUMP_HEADERS = [
+  'ID',
+  ...TRANSPORTER_TEMPLATE_HEADERS,
 ] as const;
 
 @Injectable()
@@ -64,6 +71,7 @@ export class TransportersService {
     brandId: string,
     search?: string,
     regionId?: string,
+    status?: string,
   ): Promise<TransporterRecord[]> {
     const supabase = this.requestSupabase.getClient();
     let query = supabase
@@ -75,6 +83,13 @@ export class TransportersService {
     const trimmedRegionId = regionId?.trim();
     if (trimmedRegionId) {
       query = query.contains('region_ids', [trimmedRegionId]);
+    }
+
+    const normalizedStatus = status?.trim().toUpperCase();
+    if (normalizedStatus === 'ACTIVE') {
+      query = query.eq('status', true);
+    } else if (normalizedStatus === 'INACTIVE') {
+      query = query.eq('status', false);
     }
 
     const trimmedSearch = search?.trim();
@@ -125,6 +140,7 @@ export class TransportersService {
         email: normalizedEmail,
         phone: trimmedPhone,
         requirements: dto.requirements ?? {},
+        status: dto.status ?? true,
       })
       .select('*')
       .single<TransporterRow>();
@@ -189,6 +205,9 @@ export class TransportersService {
     if (dto.regionIds !== undefined) {
       const validated = await this.validateActiveRegionIds(brandId, dto.regionIds);
       updatePayload['region_ids'] = validated.map((r) => r.id);
+    }
+    if (dto.status !== undefined) {
+      updatePayload['status'] = dto.status;
     }
 
     await this.provisionTransporterUser(brandId, nextEmail, nextName, nextPhone);
@@ -260,6 +279,7 @@ export class TransportersService {
         { header: 'Phone', key: 'phone', width: 18 },
         { header: 'Regions', key: 'regions', width: 34 },
         { header: 'Requirements', key: 'requirements', width: 36 },
+        { header: 'Status', key: 'status', width: 14 },
       ];
 
       const carriers = await this.list(brandId);
@@ -278,6 +298,7 @@ export class TransportersService {
           phone: c.phone ?? '',
           regions: c.regionLabels.map((r) => r.label).join(', '),
           requirements: reqNotes,
+          status: c.status ? 'Active' : 'Inactive',
         });
       }
     } else {
@@ -288,6 +309,7 @@ export class TransportersService {
         { header: 'Phone', key: 'phone', width: 18 },
         { header: 'Regions', key: 'regions', width: 34 },
         { header: 'Requirements', key: 'requirements', width: 36 },
+        { header: 'Status', key: 'status', width: 14 },
       ];
       const sampleRegions = regions
         .slice(0, 2)
@@ -300,10 +322,25 @@ export class TransportersService {
         phone: '+91 80000 12345',
         regions: sampleRegions || 'North, South',
         requirements: 'Covered Van required',
+        status: 'Active',
       });
     }
 
     styleHeaderRow(sheet, includeDumpRows);
+
+    const lookupsSheet = workbook.addWorksheet('_Lookups', { state: 'hidden' });
+    lookupsSheet.getRow(1).values = ['Active'];
+    lookupsSheet.getRow(2).values = ['Inactive'];
+
+    const statusCol = includeDumpRows ? 'H' : 'G';
+    for (let rowIdx = 2; rowIdx <= 1000; rowIdx++) {
+      sheet.getCell(`${statusCol}${rowIdx}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ["'_Lookups'!$A$1:$A$2"],
+        showErrorMessage: true,
+      };
+    }
 
     // Visible `Valid Regions` reference sheet so users copy exact active region names
     const validRegionsSheet = workbook.addWorksheet('Valid Regions');
@@ -390,6 +427,7 @@ export class TransportersService {
       const phone = readCellString(normalized, ['phone', 'mobile']);
       const rawRegions = readCellString(normalized, ['regions', 'region']);
       const rawRequirements = readCellString(normalized, ['requirements', 'notes']);
+      const rawStatus = readCellString(normalized, ['status']);
 
       let matchedTargetId: string | null = null;
 
@@ -572,6 +610,27 @@ export class TransportersService {
         }
       }
 
+      let status = true;
+      if (rawStatus !== '') {
+        const lowerStatus = rawStatus.toLowerCase();
+        if (lowerStatus === 'active' || lowerStatus === 'true' || lowerStatus === '1') {
+          status = true;
+        } else if (
+          lowerStatus === 'inactive' ||
+          lowerStatus === 'false' ||
+          lowerStatus === '0'
+        ) {
+          status = false;
+        } else {
+          errors.push({
+            rowNumber,
+            column: 'Status',
+            value: rawStatus,
+            message: 'Status must be "Active" or "Inactive"',
+          });
+        }
+      }
+
       const requirements = rawRequirements ? { notes: rawRequirements } : {};
 
       atomicPayloads.push({
@@ -582,6 +641,7 @@ export class TransportersService {
         phone: phone || null,
         region_ids: resolvedRegionIds,
         requirements,
+        status,
       });
     });
 
@@ -742,6 +802,7 @@ export class TransportersService {
       email: row.email,
       phone: row.phone,
       requirements: row.requirements ?? {},
+      status: row.status !== false,
       legacyMongoId: row.legacy_mongo_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

@@ -1,4 +1,5 @@
 import {
+  IsBoolean,
   IsEmail,
   IsOptional,
   IsString,
@@ -52,6 +53,10 @@ export class CreateDealerDto {
 
   @IsUUID()
   regionId!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  status?: boolean;
 }
 
 export class UpdateDealerDto {
@@ -102,4 +107,8 @@ export class UpdateDealerDto {
   @IsOptional()
   @IsUUID()
   regionId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  status?: boolean;
 }

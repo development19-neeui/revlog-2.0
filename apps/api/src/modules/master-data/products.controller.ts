@@ -17,6 +17,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import type {
   BulkImportResultDto,
+  MasterStatusFilter,
   PaginatedResult,
   ProductRecord,
 } from '@revlog/shared-types';
@@ -53,13 +54,50 @@ export class ProductsController {
     @Query('page') page?: string,
     @Query('limit') limit?: string,
     @Query('onlyActive') onlyActive?: string,
+    @Query('productTypeId') productTypeId?: string,
+    @Query('productGroupId') productGroupId?: string,
+    @Query('productCategoryId') productCategoryId?: string,
+    @Query('minPrice') minPrice?: string,
+    @Query('maxPrice') maxPrice?: string,
+    @Query('status') status?: string,
   ): Promise<PaginatedResult<ProductRecord>> {
+    const normalizedStatus = status?.trim().toUpperCase();
+    const statusFilter: MasterStatusFilter | undefined =
+      normalizedStatus === 'ACTIVE' ||
+      normalizedStatus === 'INACTIVE' ||
+      normalizedStatus === 'ALL'
+        ? normalizedStatus
+        : undefined;
+
+    const parsedMinPrice =
+      minPrice !== undefined && minPrice.trim() !== ''
+        ? Number(minPrice)
+        : undefined;
+    const parsedMaxPrice =
+      maxPrice !== undefined && maxPrice.trim() !== ''
+        ? Number(maxPrice)
+        : undefined;
+
     return this.productsService.list(
       tenant.brandId,
       search,
       page ? Number(page) : 1,
       limit ? Number(limit) : 25,
       onlyActive === 'true',
+      {
+        productTypeId,
+        productGroupId,
+        productCategoryId,
+        minPrice:
+          parsedMinPrice !== undefined && Number.isFinite(parsedMinPrice)
+            ? parsedMinPrice
+            : undefined,
+        maxPrice:
+          parsedMaxPrice !== undefined && Number.isFinite(parsedMaxPrice)
+            ? parsedMaxPrice
+            : undefined,
+        status: statusFilter,
+      },
     );
   }
 

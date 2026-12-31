@@ -19,116 +19,38 @@ import type {
   BulkImportResultDto,
   CustomMetadataRecord,
   DealerRecord,
+  MasterStatusFilter,
   MetadataGroupSettingDto,
 } from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
 import { BulkImportModalComponent } from '../../../shared/components/bulk-import-modal/bulk-import-modal.component';
+import { FilterDrawerComponent } from '../../../shared/components/filter-drawer/filter-drawer.component';
+import { SkeletonComponent } from '../../../shared/components/skeleton/skeleton.component';
 import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 @Component({
   selector: 'app-admin-dealers',
   standalone: true,
-  imports: [ReactiveFormsModule, FormsModule, RouterLink, BulkImportModalComponent],
+  imports: [
+    ReactiveFormsModule,
+    FormsModule,
+    RouterLink,
+    BulkImportModalComponent,
+    FilterDrawerComponent,
+    SkeletonComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 class="font-display text-headline-lg text-primary">Dealers Directory</h1>
-          <p class="mt-1 text-body-md text-secondary">
-            Manage authorized Dealers with optional manual or auto-generated Codes
-            (<span class="font-mono">DLR-XXXX</span>), unique Email & Phone per brand,
-            and atomic Excel Bulk Upload / Dump updates.
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            (click)="onDownloadFile('template')"
-            class="rl-btn-secondary"
-          >
-            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              download
-            </span>
-            <span>Download Template</span>
-          </button>
-
-          <button
-            type="button"
-            (click)="onDownloadFile('dump')"
-            class="rl-btn-secondary"
-          >
-            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              table_view
-            </span>
-            <span>Download Bulk Dump</span>
-          </button>
-
-          @if (!authService.isReadOnlyBrandView()) {
-            <button
-              type="button"
-              (click)="bulkModalOpen.set(true)"
-              class="rl-btn-secondary"
-            >
-              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
-                upload_file
-              </span>
-              <span>Bulk Upload / Update</span>
-            </button>
-
-            <button
-              type="button"
-              (click)="openFormModal(null)"
-              class="rl-btn-primary"
-            >
-              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-                add
-              </span>
-              <span>Add Dealer</span>
-            </button>
-          }
-        </div>
-      </div>
-
-      <!-- Filters -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <div class="relative w-full sm:w-72">
-            <span
-              class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
-              aria-hidden="true"
-            >
-              search
-            </span>
-            <input
-              type="search"
-              aria-label="Search dealers"
-              [ngModel]="searchQuery()"
-              (ngModelChange)="onSearchChange($event)"
-              placeholder="Search code, name, email, or company..."
-              class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
-            />
-          </div>
-
-          <select
-            aria-label="Filter dealers by region"
-            [ngModel]="regionFilterId()"
-            (ngModelChange)="onRegionFilterChange($event)"
-            class="min-h-touch rounded-full border border-border bg-surface px-4 py-2 text-label-sm font-semibold text-primary focus:border-accent focus:outline-none"
-          >
-            <option value="">All {{ regionAlias() }}</option>
-            @for (r of activeRegions(); track r.id) {
-              <option [value]="r.id">{{ r.metaValue }}</option>
-            }
-          </select>
-        </div>
-
-        <span class="rl-badge-neutral font-mono text-mono-sm">
-          {{ dealers().length }} Dealer(s)
-        </span>
+      <div>
+        <h1 class="font-display text-headline-lg text-primary">Dealers Directory</h1>
+        <p class="mt-1 text-body-md text-secondary">
+          Manage authorized Dealers with optional manual or auto-generated Codes
+          (<span class="font-mono">DLR-XXXX</span>), unique Email & Phone per brand,
+          Active/Inactive status, and atomic Excel Bulk Upload / Dump updates.
+        </p>
       </div>
 
       @if (errorMessage()) {
@@ -153,94 +75,262 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
         </div>
       }
 
-      <!-- Dealers Table -->
-      <div class="rl-table-wrap">
-        <table class="min-w-full divide-y divide-border">
-          <thead class="bg-elevated">
-            <tr>
-              <th class="rl-th">Code</th>
-              <th class="rl-th">Dealer & Company</th>
-              <th class="rl-th">{{ regionAlias() }}</th>
-              <th class="rl-th">Pickup Address</th>
-              <th class="rl-th">Unique Contact</th>
-              @if (!authService.isReadOnlyBrandView()) {
-                <th class="rl-th text-right">Actions</th>
-              }
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-border">
-            @for (dealer of dealers(); track dealer.id) {
-              <tr class="transition-colors duration-state hover:bg-elevated/60">
-                <td class="rl-td">
-                  <span class="rl-badge-info font-mono text-mono-sm">
-                    {{ dealer.code }}
-                  </span>
-                </td>
-                <td class="rl-td">
-                  <p class="font-display text-title-md text-primary">{{ dealer.name }}</p>
-                  @if (dealer.companyName) {
-                    <p class="mt-0.5 text-body-sm text-secondary">
-                      {{ dealer.companyName }}
-                    </p>
-                  }
-                  @if (dealer.businessType || dealer.customerType) {
-                    <p class="mt-0.5 text-body-sm text-muted">
-                      {{ dealer.businessType ?? '' }}
-                      @if (dealer.businessType && dealer.customerType) {
-                        <span> • </span>
-                      }
-                      {{ dealer.customerType ?? '' }}
-                    </p>
-                  }
-                </td>
-                <td class="rl-td">
-                  <span class="rl-badge-neutral">
-                    {{ dealer.regionLabel ?? '—' }}
-                  </span>
-                </td>
-                <td class="rl-td max-w-xs text-body-sm text-secondary">
-                  {{ dealer.address }}
-                </td>
-                <td class="rl-td font-mono text-mono-sm text-secondary">
-                  <p>{{ dealer.email ?? '—' }}</p>
-                  @if (dealer.phone) {
-                    <p class="mt-0.5 text-muted">{{ dealer.phone }}</p>
-                  }
-                </td>
-                @if (!authService.isReadOnlyBrandView()) {
-                  <td class="rl-td">
-                    <div class="flex justify-end gap-2">
-                      <button
-                        type="button"
-                        (click)="openFormModal(dealer)"
-                        class="rl-btn-secondary px-3.5 py-1.5 text-label-sm"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        (click)="onDeleteDealer(dealer)"
-                        class="rl-btn-tonal-danger"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                }
-              </tr>
-            } @empty {
-              <tr>
-                <td
-                  [attr.colspan]="authService.isReadOnlyBrandView() ? 5 : 6"
-                  class="px-4 py-12 text-center text-body-md text-muted"
+      <!-- Dealers Directory Card with Uniform List-Header Toolbar & Primary CTA -->
+      <div class="rl-card p-0">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="relative w-full sm:w-72">
+              <span
+                class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+                aria-hidden="true"
+              >
+                search
+              </span>
+              <input
+                type="search"
+                aria-label="Search dealers"
+                [ngModel]="searchQuery()"
+                (ngModelChange)="onSearchChange($event)"
+                placeholder="Search code, name, email, or company..."
+                class="min-h-touch w-full rounded-full border border-border bg-elevated pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              data-testid="open-dealers-filter-btn"
+              (click)="openFilterDrawer()"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                tune
+              </span>
+              <span>Filter</span>
+              @if (activeFilterCount() > 0) {
+                <span
+                  data-testid="dealers-filter-badge"
+                  class="rl-badge-info font-mono text-mono-sm"
                 >
-                  {{ loading() ? 'Loading dealers...' : 'No dealers found.' }}
-                </td>
-              </tr>
+                  {{ activeFilterCount() }}
+                </span>
+              }
+            </button>
+
+            <span class="rl-badge-neutral font-mono text-mono-sm">
+              {{ dealers().length }} Dealer(s)
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              (click)="onDownloadFile('template')"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                download
+              </span>
+              <span>Template</span>
+            </button>
+
+            <button
+              type="button"
+              (click)="onDownloadFile('dump')"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                table_view
+              </span>
+              <span>Bulk Dump</span>
+            </button>
+
+            @if (!authService.isReadOnlyBrandView()) {
+              <button
+                type="button"
+                (click)="bulkModalOpen.set(true)"
+                class="rl-btn-secondary px-3.5 text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Bulk Upload</span>
+              </button>
+
+              <button
+                type="button"
+                (click)="openFormModal(null)"
+                class="rl-btn-primary text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  add
+                </span>
+                <span>Add Dealer</span>
+              </button>
             }
-          </tbody>
-        </table>
+          </div>
+        </div>
+
+        <div class="rl-table-wrap rounded-t-none border-0 shadow-none">
+          @if (loading()) {
+            <app-skeleton
+              variant="table"
+              [rows]="5"
+              [columns]="authService.isReadOnlyBrandView() ? 6 : 7"
+            />
+          } @else {
+            <table class="min-w-full divide-y divide-border">
+              <thead class="bg-elevated">
+                <tr>
+                  <th class="rl-th">Code</th>
+                  <th class="rl-th">Dealer & Company</th>
+                  <th class="rl-th">{{ regionAlias() }}</th>
+                  <th class="rl-th">Pickup Address</th>
+                  <th class="rl-th">Unique Contact</th>
+                  <th class="rl-th">Status</th>
+                  @if (!authService.isReadOnlyBrandView()) {
+                    <th class="rl-th text-right">Actions</th>
+                  }
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-border">
+                @for (dealer of dealers(); track dealer.id) {
+                  <tr class="transition-colors duration-state hover:bg-elevated/60">
+                    <td class="rl-td">
+                      <span class="rl-badge-info font-mono text-mono-sm">
+                        {{ dealer.code }}
+                      </span>
+                    </td>
+                    <td class="rl-td">
+                      <p class="font-display text-title-md text-primary">
+                        {{ dealer.name }}
+                      </p>
+                      @if (dealer.companyName) {
+                        <p class="mt-0.5 text-body-sm text-secondary">
+                          {{ dealer.companyName }}
+                        </p>
+                      }
+                      @if (dealer.businessType || dealer.customerType) {
+                        <p class="mt-0.5 text-body-sm text-muted">
+                          {{ dealer.businessType ?? '' }}
+                          @if (dealer.businessType && dealer.customerType) {
+                            <span> • </span>
+                          }
+                          {{ dealer.customerType ?? '' }}
+                        </p>
+                      }
+                    </td>
+                    <td class="rl-td">
+                      <span class="rl-badge-neutral">
+                        {{ dealer.regionLabel ?? '—' }}
+                      </span>
+                    </td>
+                    <td class="rl-td max-w-xs text-body-sm text-secondary">
+                      {{ dealer.address }}
+                    </td>
+                    <td class="rl-td font-mono text-mono-sm text-secondary">
+                      <p>{{ dealer.email ?? '—' }}</p>
+                      @if (dealer.phone) {
+                        <p class="mt-0.5 text-muted">{{ dealer.phone }}</p>
+                      }
+                    </td>
+                    <td class="rl-td">
+                      <button
+                        type="button"
+                        [attr.data-testid]="'dealer-status-toggle-' + dealer.id"
+                        [disabled]="authService.isReadOnlyBrandView()"
+                        (click)="onToggleStatus(dealer)"
+                        [class]="dealer.status ? 'rl-badge-ok' : 'rl-badge-neutral'"
+                        title="Click to toggle Active / Inactive status"
+                      >
+                        <span
+                          [class]="
+                            dealer.status
+                              ? 'h-1.5 w-1.5 rounded-full bg-status-ok'
+                              : 'h-1.5 w-1.5 rounded-full bg-muted'
+                          "
+                        ></span>
+                        <span>{{ dealer.status ? 'Active' : 'Inactive' }}</span>
+                      </button>
+                    </td>
+                    @if (!authService.isReadOnlyBrandView()) {
+                      <td class="rl-td">
+                        <div class="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            (click)="openFormModal(dealer)"
+                            class="rl-btn-secondary px-3.5 py-1.5 text-label-sm"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            (click)="onDeleteDealer(dealer)"
+                            class="rl-btn-tonal-danger"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    }
+                  </tr>
+                } @empty {
+                  <tr>
+                    <td
+                      [attr.colspan]="authService.isReadOnlyBrandView() ? 6 : 7"
+                      class="px-4 py-12 text-center text-body-md text-muted"
+                    >
+                      No dealers found.
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </div>
       </div>
+
+      <app-filter-drawer
+        [open]="filterDrawerOpen()"
+        title="Filter Dealers"
+        subtitle="Narrow down dealers by active region and status."
+        [activeCount]="activeFilterCount()"
+        (closed)="filterDrawerOpen.set(false)"
+        (applied)="applyFilters()"
+        (cleared)="clearFilters()"
+      >
+        <div>
+          <label for="dlrFilterRegion" class="rl-label">{{ regionAlias() }}</label>
+          @if (loadingRegions()) {
+            <div class="mt-1.5"><app-skeleton variant="select" /></div>
+          } @else {
+            <select
+              id="dlrFilterRegion"
+              [ngModel]="draftRegionFilterId()"
+              (ngModelChange)="draftRegionFilterId.set($event)"
+              class="rl-input mt-1.5"
+            >
+              <option value="">All {{ regionAlias() }}</option>
+              @for (r of activeRegions(); track r.id) {
+                <option [value]="r.id">{{ r.metaValue }}</option>
+              }
+            </select>
+          }
+        </div>
+
+        <div>
+          <label for="dlrFilterStatus" class="rl-label">Status</label>
+          <select
+            id="dlrFilterStatus"
+            [ngModel]="draftStatusFilter()"
+            (ngModelChange)="draftStatusFilter.set($event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="INACTIVE">Inactive</option>
+          </select>
+        </div>
+      </app-filter-drawer>
 
       <!-- Add / Edit Dealer Modal -->
       @if (formModalOpen()) {
@@ -258,7 +348,7 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
               {{ editingDealer() ? 'Edit Dealer' : 'Add Dealer' }}
             </h2>
 
-            @if (activeRegions().length === 0) {
+            @if (!loadingRegions() && activeRegions().length === 0) {
               <div class="rounded-lg border border-status-warn bg-status-warn-bg p-3.5 text-body-sm text-status-warn-fg">
                 No active {{ regionAlias() }} configured yet.
                 <a routerLink="/admin/metadata" class="ml-1 underline">
@@ -295,16 +385,20 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
               <div>
                 <label for="dlrRegionId" class="rl-label">{{ regionAlias() }} *</label>
-                <select
-                  id="dlrRegionId"
-                  formControlName="regionId"
-                  class="rl-input mt-1.5"
-                >
-                  <option value="">-- Select Active {{ regionAlias() }} --</option>
-                  @for (r of activeRegions(); track r.id) {
-                    <option [value]="r.id">{{ r.metaValue }}</option>
-                  }
-                </select>
+                @if (loadingRegions()) {
+                  <div class="mt-1.5"><app-skeleton variant="select" /></div>
+                } @else {
+                  <select
+                    id="dlrRegionId"
+                    formControlName="regionId"
+                    class="rl-input mt-1.5"
+                  >
+                    <option value="">-- Select Active {{ regionAlias() }} --</option>
+                    @for (r of activeRegions(); track r.id) {
+                      <option [value]="r.id">{{ r.metaValue }}</option>
+                    }
+                  </select>
+                }
               </div>
             </div>
 
@@ -341,7 +435,7 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
               </div>
             </div>
 
-            <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid gap-4 sm:grid-cols-3">
               <div>
                 <label for="dlrEmail" class="rl-label">Unique Email</label>
                 <input
@@ -361,6 +455,17 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
                   placeholder="+91 98765 00001"
                   class="rl-input mt-1.5 font-mono"
                 />
+              </div>
+              <div>
+                <label for="dlrStatus" class="rl-label">Status</label>
+                <select
+                  id="dlrStatus"
+                  formControlName="status"
+                  class="rl-input mt-1.5"
+                >
+                  <option [ngValue]="true">Active (Selectable on New Returns)</option>
+                  <option [ngValue]="false">Inactive</option>
+                </select>
               </div>
             </div>
 
@@ -416,10 +521,16 @@ export class AdminDealersComponent implements OnInit {
   readonly activeRegions = signal<CustomMetadataRecord[]>([]);
   readonly searchQuery = signal<string>('');
   readonly regionFilterId = signal<string>('');
+  readonly statusFilter = signal<MasterStatusFilter>('ALL');
+  readonly filterDrawerOpen = signal<boolean>(false);
+  readonly draftRegionFilterId = signal<string>('');
+  readonly draftStatusFilter = signal<MasterStatusFilter>('ALL');
   readonly loading = signal<boolean>(false);
+  readonly loadingRegions = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
+  private initialLoadStarted = false;
 
   readonly formModalOpen = signal<boolean>(false);
   readonly editingDealer = signal<DealerRecord | null>(null);
@@ -428,6 +539,13 @@ export class AdminDealersComponent implements OnInit {
   readonly regionAlias = computed<string>(() =>
     resolveGroupAlias(this.groupSettings(), 'REGION'),
   );
+
+  readonly activeFilterCount = computed<number>(() => {
+    let count = 0;
+    if (this.regionFilterId()) count += 1;
+    if (this.statusFilter() !== 'ALL') count += 1;
+    return count;
+  });
 
   readonly dealerForm = new FormGroup({
     code: new FormControl('', { nonNullable: true, validators: [Validators.maxLength(64)] }),
@@ -445,6 +563,7 @@ export class AdminDealersComponent implements OnInit {
       validators: [Validators.required, Validators.minLength(5), Validators.maxLength(500)],
     }),
     regionId: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
+    status: new FormControl(true, { nonNullable: true }),
   });
 
   constructor() {
@@ -457,7 +576,9 @@ export class AdminDealersComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    void this.loadAll();
+    if (!this.initialLoadStarted) {
+      void this.loadAll();
+    }
   }
 
   onSearchChange(value: string): void {
@@ -465,12 +586,30 @@ export class AdminDealersComponent implements OnInit {
     void this.loadDealers();
   }
 
-  onRegionFilterChange(value: string): void {
-    this.regionFilterId.set(value);
+  openFilterDrawer(): void {
+    this.draftRegionFilterId.set(this.regionFilterId());
+    this.draftStatusFilter.set(this.statusFilter());
+    this.filterDrawerOpen.set(true);
+  }
+
+  applyFilters(): void {
+    this.regionFilterId.set(this.draftRegionFilterId());
+    this.statusFilter.set(this.draftStatusFilter());
+    this.filterDrawerOpen.set(false);
+    void this.loadDealers();
+  }
+
+  clearFilters(): void {
+    this.draftRegionFilterId.set('');
+    this.draftStatusFilter.set('ALL');
+    this.regionFilterId.set('');
+    this.statusFilter.set('ALL');
+    this.filterDrawerOpen.set(false);
     void this.loadDealers();
   }
 
   async loadAll(): Promise<void> {
+    this.initialLoadStarted = true;
     if (this.authService.isSuperAdmin() && !this.authService.selectedBrandOverrideId()) {
       this.dealers.set([]);
       this.activeRegions.set([]);
@@ -481,6 +620,7 @@ export class AdminDealersComponent implements OnInit {
   }
 
   async loadRegionsAndAliases(): Promise<void> {
+    this.loadingRegions.set(true);
     try {
       const [groups, rows] = await Promise.all([
         firstValueFrom(this.masterDataApi.listGroupSettings()),
@@ -490,15 +630,22 @@ export class AdminDealersComponent implements OnInit {
       this.activeRegions.set(rows);
     } catch {
       this.activeRegions.set([]);
+    } finally {
+      this.loadingRegions.set(false);
     }
   }
 
   async loadDealers(): Promise<void> {
+    this.initialLoadStarted = true;
     this.loading.set(true);
     this.errorMessage.set(null);
     try {
       const rows = await firstValueFrom(
-        this.masterDataApi.listDealers(this.searchQuery(), this.regionFilterId()),
+        this.masterDataApi.listDealers(
+          this.searchQuery(),
+          this.regionFilterId(),
+          this.statusFilter(),
+        ),
       );
       this.dealers.set(rows);
     } catch (err) {
@@ -520,6 +667,7 @@ export class AdminDealersComponent implements OnInit {
       phone: dealer?.phone ?? '',
       address: dealer?.address ?? '',
       regionId: dealer?.regionId ?? '',
+      status: dealer?.status ?? true,
     });
     this.formModalOpen.set(true);
   }
@@ -551,6 +699,7 @@ export class AdminDealersComponent implements OnInit {
       phone: raw.phone.trim() || null,
       address: raw.address.trim(),
       regionId: raw.regionId,
+      status: Boolean(raw.status),
     };
 
     try {
@@ -571,6 +720,23 @@ export class AdminDealersComponent implements OnInit {
       this.errorMessage.set(this.extractMessage(err, 'Failed to save dealer'));
     } finally {
       this.saving.set(false);
+    }
+  }
+
+  async onToggleStatus(dealer: DealerRecord): Promise<void> {
+    if (this.authService.isReadOnlyBrandView()) {
+      return;
+    }
+    this.errorMessage.set(null);
+    try {
+      await firstValueFrom(
+        this.masterDataApi.updateDealer(dealer.id, { status: !dealer.status }),
+      );
+      await this.loadDealers();
+    } catch (err) {
+      this.errorMessage.set(
+        this.extractMessage(err, 'Failed to toggle dealer status'),
+      );
     }
   }
 

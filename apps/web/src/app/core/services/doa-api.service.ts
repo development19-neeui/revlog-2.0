@@ -7,7 +7,9 @@ import type {
   SimulateDoaDto,
   SimulateDoaResultDto,
   StageTatSettingDto,
+  TatStage,
   UpdateDoaRuleDto,
+  UpdateSingleStageTatDto,
 } from '@revlog/shared-types';
 import { Observable } from 'rxjs';
 import { ApiService } from './api.service';
@@ -57,6 +59,16 @@ export class DoaApiService {
   ): Observable<StageTatSettingDto[]> {
     return this.api.put<StageTatSettingDto[], BulkUpdateStageTatDto>(
       '/admin/tat-settings',
+      payload,
+    );
+  }
+
+  updateSingleTatSetting(
+    stage: TatStage,
+    payload: UpdateSingleStageTatDto,
+  ): Observable<StageTatSettingDto> {
+    return this.api.patch<StageTatSettingDto, UpdateSingleStageTatDto>(
+      `/admin/tat-settings/${stage}`,
       payload,
     );
   }

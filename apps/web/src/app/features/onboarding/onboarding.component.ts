@@ -16,6 +16,7 @@ import type { ApprovedBrandOption } from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { OnboardingApiService } from '../../core/services/onboarding-api.service';
+import { SkeletonComponent } from '../../shared/components/skeleton/skeleton.component';
 import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme-toggle.component';
 
 export type OnboardingPathChoice = 'BRAND' | 'BUSINESS_USER';
@@ -146,7 +147,7 @@ export function createBusinessUserOnboardingForm(
 @Component({
   selector: 'app-onboarding',
   standalone: true,
-  imports: [ReactiveFormsModule, ThemeToggleComponent],
+  imports: [ReactiveFormsModule, ThemeToggleComponent, SkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex min-h-screen flex-col bg-app text-primary">
@@ -471,19 +472,25 @@ export function createBusinessUserOnboardingForm(
             >
               <div>
                 <label for="brandId" class="rl-label">Select Approved Brand *</label>
-                <select
-                  id="brandId"
-                  formControlName="brandId"
-                  (change)="onSelectedBrandChanged()"
-                  class="rl-input mt-1.5"
-                >
-                  <option value="">-- Select your Brand organization --</option>
-                  @for (brand of approvedBrands(); track brand.id) {
-                    <option [value]="brand.id">
-                      {{ brand.name }}{{ brand.location ? ' — ' + brand.location : '' }}
-                    </option>
-                  }
-                </select>
+                @if (loadingBrands()) {
+                  <div class="mt-1.5">
+                    <app-skeleton variant="select" />
+                  </div>
+                } @else {
+                  <select
+                    id="brandId"
+                    formControlName="brandId"
+                    (change)="onSelectedBrandChanged()"
+                    class="rl-input mt-1.5"
+                  >
+                    <option value="">-- Select your Brand organization --</option>
+                    @for (brand of approvedBrands(); track brand.id) {
+                      <option [value]="brand.id">
+                        {{ brand.name }}{{ brand.location ? ' — ' + brand.location : '' }}
+                      </option>
+                    }
+                  </select>
+                }
                 @if (approvedBrands().length === 0 && !loadingBrands()) {
                   <p class="mt-2 text-body-sm text-status-warn">
                     No approved brands are available yet. Ask your Brand Admin to register
@@ -539,16 +546,22 @@ export function createBusinessUserOnboardingForm(
                     <label for="empRegion" class="block text-label-sm text-secondary">
                       {{ selectedBrandRegionAlias() }}
                     </label>
-                    <select
-                      id="empRegion"
-                      formControlName="regionId"
-                      class="rl-input mt-1 bg-surface"
-                    >
-                      <option value="">-- Optional --</option>
-                      @for (r of selectedBrandRegions(); track r.id) {
-                        <option [value]="r.id">{{ r.label }}</option>
-                      }
-                    </select>
+                    @if (loadingRegions()) {
+                      <div class="mt-1">
+                        <app-skeleton variant="select" />
+                      </div>
+                    } @else {
+                      <select
+                        id="empRegion"
+                        formControlName="regionId"
+                        class="rl-input mt-1 bg-surface"
+                      >
+                        <option value="">-- Optional --</option>
+                        @for (r of selectedBrandRegions(); track r.id) {
+                          <option [value]="r.id">{{ r.label }}</option>
+                        }
+                      </select>
+                    }
                   </div>
 
                   <div>
@@ -623,6 +636,7 @@ export class OnboardingComponent implements OnInit {
   readonly selectedBrandRegionAlias = signal<string>('Regions');
   readonly selectedBrandRegions = signal<Array<{ id: string; label: string }>>([]);
   readonly loadingBrands = signal<boolean>(false);
+  readonly loadingRegions = signal<boolean>(false);
   readonly uploadingLogo = signal<boolean>(false);
   readonly uploadedLogoUrl = signal<string | null>(null);
   readonly submitting = signal<boolean>(false);
@@ -663,6 +677,7 @@ export class OnboardingComponent implements OnInit {
       return;
     }
 
+    this.loadingRegions.set(true);
     try {
       const res = await firstValueFrom(this.onboardingApi.listBrandRegions(brandId));
       this.selectedBrandRegionAlias.set(res.regionAlias || 'Regions');
@@ -670,6 +685,8 @@ export class OnboardingComponent implements OnInit {
     } catch {
       this.selectedBrandRegionAlias.set('Regions');
       this.selectedBrandRegions.set([]);
+    } finally {
+      this.loadingRegions.set(false);
     }
   }
 

@@ -1,6 +1,7 @@
 import {
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsEmail,
   IsObject,
   IsOptional,
@@ -38,6 +39,10 @@ export class CreateTransporterDto {
   @IsOptional()
   @IsObject()
   requirements?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsBoolean()
+  status?: boolean;
 }
 
 export class UpdateTransporterDto {
@@ -72,4 +77,8 @@ export class UpdateTransporterDto {
   @IsOptional()
   @IsObject()
   requirements?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsBoolean()
+  status?: boolean;
 }

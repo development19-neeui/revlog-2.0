@@ -1114,23 +1114,52 @@ describe('Step 4 — Live DOA Matrix Engine, Specificity Precedence, Mid-Flight 
             }),
           }),
           upsert: (
-            rows: Array<{
-              brand_id: string;
-              stage: string;
-              threshold_hours: number;
-              escalation_interval_hours: number;
-              escalate_after_eta_only: boolean;
-              updated_at: string;
-            }>,
+            rows:
+              | Array<{
+                  brand_id: string;
+                  stage: string;
+                  threshold_hours: number;
+                  escalation_interval_hours: number;
+                  escalate_after_eta_only: boolean;
+                  updated_at: string;
+                }>
+              | {
+                  brand_id: string;
+                  stage: string;
+                  threshold_hours: number;
+                  escalation_interval_hours: number;
+                  escalate_after_eta_only: boolean;
+                  updated_at: string;
+                },
           ) => ({
             select: () => ({
               returns: jest.fn(async () => {
+                const arr = Array.isArray(rows) ? rows : [rows];
                 savedRows.splice(
                   0,
                   savedRows.length,
-                  ...rows.map((r, i) => ({ id: `tat-${i + 1}`, ...r })),
+                  ...arr.map((r, i) => ({ id: `tat-${i + 1}`, ...r })),
                 );
                 return { data: savedRows, error: null };
+              }),
+              single: jest.fn(async () => {
+                const item = Array.isArray(rows) ? rows[0] : rows;
+                const existingIdx = savedRows.findIndex(
+                  (r) => r.stage === item.stage,
+                );
+                const persisted = {
+                  id:
+                    existingIdx >= 0
+                      ? savedRows[existingIdx].id
+                      : `tat-single-${savedRows.length + 1}`,
+                  ...item,
+                };
+                if (existingIdx >= 0) {
+                  savedRows[existingIdx] = persisted;
+                } else {
+                  savedRows.push(persisted);
+                }
+                return { data: persisted, error: null };
               }),
             }),
           }),
@@ -1179,6 +1208,38 @@ describe('Step 4 — Live DOA Matrix Engine, Specificity Precedence, Mid-Flight 
       expect(savedApproval.isDefault).toBe(false);
       expect(savedApproval.thresholdHours).toBe(8);
       expect(savedApproval.escalationIntervalHours).toBe(4);
+      expect(savedApproval.stageLabel).toBe('Approval');
+
+      // 4. Step 4A single-row PATCH /admin/tat-settings/:stage upserts ONLY that stage
+      const singleUpdated = await controller.updateSingleStage(
+        tenant,
+        'INSPECTION',
+        {
+          threshold_hours: 6,
+          escalation_interval_hours: 3,
+          escalate_after_eta_only: false,
+        },
+      );
+      expect(singleUpdated.stage).toBe('INSPECTION');
+      expect(singleUpdated.stageLabel).toBe('Inspection');
+      expect(singleUpdated.thresholdHours).toBe(6);
+      expect(singleUpdated.escalationIntervalHours).toBe(3);
+      expect(singleUpdated.isDefault).toBe(false);
+
+      // 5. Single-row PATCH rejects invalid stage & threshold_hours <= 0
+      await expect(
+        service.upsertSingleStage(BRAND_ID, 'INVALID_STAGE', {
+          threshold_hours: 6,
+          escalation_interval_hours: 3,
+        }),
+      ).rejects.toThrow(/Invalid stage/);
+
+      await expect(
+        service.upsertSingleStage(BRAND_ID, 'INSPECTION', {
+          threshold_hours: 0,
+          escalation_interval_hours: 3,
+        }),
+      ).rejects.toThrow(/positive integer/);
     });
 
     it('blocks Super Admin write requests on DoaController and TatSettingsController with 403 Forbidden', () => {
@@ -1239,6 +1300,18 @@ describe('Step 4 — Live DOA Matrix Engine, Specificity Precedence, Mid-Flight 
           makeCtx(
             'PUT',
             TatSettingsController.prototype.bulkUpsertSettings as unknown as (
+              ...args: unknown[]
+            ) => unknown,
+            TatSettingsController,
+          ),
+        ),
+      ).toThrow(ForbiddenException);
+
+      expect(() =>
+        readOnlyGuard.canActivate(
+          makeCtx(
+            'PATCH',
+            TatSettingsController.prototype.updateSingleStage as unknown as (
               ...args: unknown[]
             ) => unknown,
             TatSettingsController,
