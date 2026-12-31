@@ -1,5 +1,10 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { Router, RouterLink, RouterOutlet } from '@angular/router';
+import {
+  Router,
+  RouterLink,
+  RouterLinkActive,
+  RouterOutlet,
+} from '@angular/router';
 import { AuthService } from '../../core/services/auth.service';
 import { BrandSwitcherComponent } from '../../shared/components/brand-switcher/brand-switcher.component';
 import { IosInstallBannerComponent } from '../../shared/components/ios-install-banner/ios-install-banner.component';
@@ -11,6 +16,7 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
   imports: [
     RouterOutlet,
     RouterLink,
+    RouterLinkActive,
     ThemeToggleComponent,
     IosInstallBannerComponent,
     BrandSwitcherComponent,
@@ -72,6 +78,30 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
           </div>
 
           <nav aria-label="Tracker Actions" class="flex flex-wrap items-center gap-2">
+            @if (authService.me()?.appUser?.userType !== 'TRANSPORTER') {
+              <a
+                routerLink="/tracker"
+                routerLinkActive="rl-nav-pill-active"
+                [routerLinkActiveOptions]="{ exact: true }"
+                class="rl-nav-pill text-label-sm font-semibold"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  space_dashboard
+                </span>
+                <span>Workspace</span>
+              </a>
+              <a
+                routerLink="/tracker/create"
+                routerLinkActive="rl-nav-pill-active"
+                class="rl-nav-pill text-label-sm font-semibold"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  add_box
+                </span>
+                <span>Create Return</span>
+              </a>
+            }
+
             <app-brand-switcher />
 
             @if (

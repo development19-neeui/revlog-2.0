@@ -24,12 +24,19 @@ CREATE TABLE stage_tat_settings (
   UNIQUE (brand_id, stage)
 );
 
--- 3. Stage Attachments (Step 5)
+-- 3. Daily IST Return Code Counter & Stage Attachments (Step 5)
+CREATE TABLE return_code_counters (
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  counter_date DATE NOT NULL,
+  last_seq INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (brand_id, counter_date)
+);
+
 CREATE TABLE ticket_attachments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  stage TEXT NOT NULL CHECK (stage IN ('INITIATION', 'WAREHOUSE', 'INSPECTION', 'CLOSURE')),
+  stage TEXT NOT NULL,
   file_name TEXT NOT NULL,
   file_type TEXT NOT NULL,
   file_size_bytes INT NOT NULL CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880),

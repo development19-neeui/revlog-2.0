@@ -1,10 +1,12 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import { ROLE_DISPLAY_LABELS, type RoleKey } from '@revlog/shared-types';
 import { AuthService } from '../../core/services/auth.service';
 
 @Component({
   selector: 'app-tracker-home',
   standalone: true,
+  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -13,17 +15,38 @@ import { AuthService } from '../../core/services/auth.service';
           <div>
             <span class="rl-badge-ok">
               <span class="h-1.5 w-1.5 rounded-full bg-status-ok"></span>
-              <span>PWA Shell Ready</span>
+              <span>iPad Tracker Active</span>
             </span>
             <h1 class="mt-3 font-display text-headline-lg text-primary">
               RevLog Tracker Workspace
             </h1>
             <p class="mt-1.5 max-w-2xl text-body-md text-secondary">
               Engineered for iPad and mobile warehouse operations (minimum 44px touch
-              targets, Light/Dark modes, and standalone Home Screen launch). Return
-              Creation Wizard and Operational Queue unlock in Steps 5–8.
+              targets, Light/Dark modes, and standalone Home Screen launch). Initiate new
+              returns with live DOA routing, atomic Excel item validation, and compressed
+              attachments.
             </p>
           </div>
+
+          @if (authService.me()?.appUser?.userType !== 'TRANSPORTER') {
+            <a
+              routerLink="/tracker/create"
+              role="button"
+              data-testid="tracker-home-create-cta"
+              class="rl-btn-primary px-5"
+            >
+              <span class="material-symbols-outlined text-[20px]" aria-hidden="true">
+                add_circle
+              </span>
+              <span>
+                {{
+                  authService.canInitiateReturns()
+                    ? '+ Create Return'
+                    : 'Preview Return Wizard'
+                }}
+              </span>
+            </a>
+          }
         </div>
 
         @if (authService.me(); as me) {

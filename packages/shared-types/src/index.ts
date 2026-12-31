@@ -596,3 +596,230 @@ export interface UpdateSingleStageTatDto {
   escalation_interval_hours: number;
   escalate_after_eta_only?: boolean;
 }
+
+// ----------------------------------------------------------------------------
+// Step 5: Return Creation Wizard, Atomic Bulk Items & Compressed Storage Uploads
+// ----------------------------------------------------------------------------
+
+export const RETURN_TICKET_STAGES = [
+  'APPROVAL',
+  'TRANSPORT_ASSIGN',
+  'PICKUP_PENDING',
+  'IN_TRANSIT',
+  'WAREHOUSE_RECEIPT',
+  'INSPECTION',
+  'CLOSURE_TYPE_PENDING',
+  'CLOSURE_SETTLEMENT',
+  'CLOSED',
+  'REJECTED',
+  'CANCELLED',
+] as const;
+export type ReturnTicketStage = (typeof RETURN_TICKET_STAGES)[number];
+
+export const RETURN_TICKET_STAGE_LABELS: Record<ReturnTicketStage, string> = {
+  APPROVAL: 'Pending DOA Approval',
+  TRANSPORT_ASSIGN: 'Transporter Assignment',
+  PICKUP_PENDING: 'Pickup Pending',
+  IN_TRANSIT: 'In Transit',
+  WAREHOUSE_RECEIPT: 'Warehouse Receipt',
+  INSPECTION: 'Inspection',
+  CLOSURE_TYPE_PENDING: 'Closure Type Pending',
+  CLOSURE_SETTLEMENT: 'Closure Settlement',
+  CLOSED: 'Closed',
+  REJECTED: 'Rejected',
+  CANCELLED: 'Cancelled',
+};
+
+export const ALLOWED_ATTACHMENT_MIME_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+] as const;
+export type AllowedAttachmentMimeType =
+  (typeof ALLOWED_ATTACHMENT_MIME_TYPES)[number];
+
+export const MAX_ATTACHMENT_SIZE_BYTES = 5_242_880; // 5 MB
+export const MAX_ATTACHMENTS_PER_STAGE = 5;
+export const REVLOG_ATTACHMENTS_BUCKET = 'revlog-attachments';
+
+export interface TrackerDealerOptionDto {
+  id: string;
+  code: string;
+  name: string;
+  companyName: string | null;
+  address: string;
+  phone: string | null;
+  email: string | null;
+  regionId: string;
+  regionLabel: string | null;
+}
+
+export interface TrackerProductOptionDto {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  price: number;
+  productTypeLabel: string | null;
+  productGroupLabel: string | null;
+  productCategoryLabel: string | null;
+}
+
+export interface TrackerReturnValueSlabOptionDto {
+  id: string;
+  label: string;
+  minValue: number;
+  maxValue: number | null;
+}
+
+export interface TrackerCreateOptionsDto {
+  dealers: TrackerDealerOptionDto[];
+  products: TrackerProductOptionDto[];
+  groupAliases: MetadataGroupSettingDto[];
+  returnTypes: CustomMetadataRecord[];
+  returnReasons: CustomMetadataRecord[];
+  returnSubReasons: CustomMetadataRecord[];
+  purchaseDurations: CustomMetadataRecord[];
+  returnValueSlabs: TrackerReturnValueSlabOptionDto[];
+}
+
+export interface CreateReturnLineItemDto {
+  productId: string;
+  invoiceNumber: string;
+  invoiceDate: string;
+  initTotalQty: number;
+  initOkQty: number;
+  initScrapQty: number;
+  initDamagedQty: number;
+}
+
+export interface CreateReturnTicketDto {
+  dealerId: string;
+  returnTypeId: string;
+  returnReasonId: string;
+  returnSubReasonId?: string | null;
+  purchaseDurationId?: string | null;
+  description?: string | null;
+  initialValue: number;
+  isDirectToWarehouse?: boolean;
+  lineItems: CreateReturnLineItemDto[];
+}
+
+export interface ReturnLineItemCreatedDto {
+  id: string;
+  ticketId: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  unitPriceSnapshot: number;
+  invoiceNumber: string | null;
+  invoiceDate: string | null;
+  isExcessItem: boolean;
+  initTotalQty: number;
+  initOkQty: number;
+  initScrapQty: number;
+  initDamagedQty: number;
+  inspTotalQty: number | null;
+  inspOkQty: number | null;
+  inspScrapQty: number | null;
+  inspDamagedQty: number | null;
+}
+
+export interface ReturnTicketCreatedDto {
+  id: string;
+  brandId: string;
+  returnCode: string;
+  dealerId: string;
+  dealerCode: string;
+  dealerName: string;
+  regionId: string;
+  regionLabel: string | null;
+  returnTypeId: string;
+  returnTypeLabel: string | null;
+  returnReasonId: string;
+  returnReasonLabel: string | null;
+  returnSubReasonId: string | null;
+  returnSubReasonLabel: string | null;
+  purchaseDurationId: string | null;
+  purchaseDurationLabel: string | null;
+  returnValueSlabId: string | null;
+  returnValueSlabLabel: string | null;
+  description: string | null;
+  calculatedValue: number;
+  initialValue: number;
+  isDirectToWarehouse: boolean;
+  currentStage: ReturnTicketStage;
+  assignedUserId: string | null;
+  assignedUserName: string | null;
+  fallbackToBrandAdmin: boolean;
+  lineItemsCount: number;
+  totalQuantity: number;
+  lineItems: ReturnLineItemCreatedDto[];
+  createdAt: string;
+}
+
+export interface BulkItemErrorDto {
+  rowNumber: number;
+  column: string;
+  value: string;
+  message: string;
+}
+
+export interface ValidatedBulkLineItemDto {
+  rowNumber: number;
+  invoiceNumber: string;
+  invoiceDate: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  unitPrice: number;
+  initTotalQty: number;
+  initOkQty: number;
+  initScrapQty: number;
+  initDamagedQty: number;
+  lineTotal: number;
+}
+
+export interface BulkItemValidationResultDto {
+  valid: boolean;
+  errors: BulkItemErrorDto[];
+  items: ValidatedBulkLineItemDto[];
+  calculatedValue: number;
+}
+
+export interface SignedUploadUrlRequestDto {
+  ticketId: string;
+  stage: string;
+  fileName: string;
+  fileType: AllowedAttachmentMimeType;
+  fileSizeBytes: number;
+}
+
+export interface SignedUploadUrlResponseDto {
+  signedUrl: string;
+  token: string;
+  storagePath: string;
+  bucket: string;
+}
+
+export interface ConfirmAttachmentDto {
+  stage: string;
+  fileName: string;
+  fileType: AllowedAttachmentMimeType;
+  fileSizeBytes: number;
+  storagePath: string;
+}
+
+export interface TicketAttachmentDto {
+  id: string;
+  ticketId: string;
+  brandId: string;
+  stage: string;
+  fileName: string;
+  fileType: string;
+  fileSizeBytes: number;
+  storagePath: string;
+  uploadedBy: string;
+  createdAt: string;
+}

@@ -57,11 +57,13 @@ All schema changes **must** be versioned in `supabase/migrations/*.sql` via the 
 CREATE TABLE brands (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   name TEXT NOT NULL,
+  brand_code VARCHAR(3) NOT NULL CHECK (brand_code ~ '^[A-Z0-9]{3}$'),
   location TEXT,
+  warehouse_address TEXT,
   logo_url TEXT,
   company_details JSONB NOT NULL DEFAULT '{}'::jsonb,
   owner_email TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')) DEFAULT 'PENDING',
+  status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED', 'ON_HOLD')) DEFAULT 'PENDING',
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -132,7 +134,7 @@ CREATE TABLE custom_metadata (
     regexp_replace(lower(btrim(meta_value)), '[^a-z0-9]+', '', 'g')
   ) STORED,
   parent_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
-  meta JSONB NOT NULL DEFAULT '{}'::jsonb, -- Stores non-overlapping { min_value, max_value } for RETURN_VALUE
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb, -- Stores { min_value, max_value } for RETURN_VALUE & optional { short_code } (2-char uppercase alphanumeric) for RETURN_TYPE
   is_active BOOLEAN NOT NULL DEFAULT true,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -219,13 +221,22 @@ CREATE TABLE stage_tat_settings (
 
 ### 3.3 Return Lifecycle, Excess-Safe Line Items, TAT & Audit Logs
 ```sql
+-- Atomic daily IST per-brand return_code counter: {BRAND_3}-{RETURN_TYPE_2}-{YYYYMMDD}-{COUNTER}
+CREATE TABLE return_code_counters (
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  counter_date DATE NOT NULL,
+  last_seq INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (brand_id, counter_date)
+);
+-- Function next_return_code(p_brand_id UUID, p_return_type_code TEXT) increments last_seq
+-- for (now() AT TIME ZONE 'Asia/Kolkata')::date and zero-pads to GREATEST(3, length(seq::text)).
+
 CREATE TABLE return_tickets (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   legacy_mongo_id TEXT UNIQUE,
-  return_code TEXT NOT NULL,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  dealer_id UUID NOT NULL REFERENCES dealers(id),
-  initiator_id UUID NOT NULL REFERENCES app_users(id),
+  return_code TEXT NOT NULL,
+  dealer_id UUID NOT NULL REFERENCES dealers(id) ON DELETE RESTRICT,
   region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   return_type_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   return_reason_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
@@ -233,45 +244,78 @@ CREATE TABLE return_tickets (
   purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   return_value_slab_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   description TEXT,
-  initial_value NUMERIC(12,2) NOT NULL DEFAULT 0,
-  final_closed_value NUMERIC(12,2),
-  value_variance NUMERIC(12,2) GENERATED ALWAYS AS (COALESCE(final_closed_value, 0) - initial_value) STORED,
+  calculated_value NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (calculated_value >= 0),
+  initial_value NUMERIC(12,2) NOT NULL CHECK (initial_value >= 0),
+  final_closed_value NUMERIC(12,2) CHECK (final_closed_value IS NULL OR final_closed_value >= 0),
+  value_variance NUMERIC(12,2) GENERATED ALWAYS AS (
+    CASE WHEN final_closed_value IS NULL THEN NULL ELSE final_closed_value - initial_value END
+  ) STORED,
   is_direct_to_warehouse BOOLEAN NOT NULL DEFAULT false,
   is_incomplete_return BOOLEAN NOT NULL DEFAULT false,
   current_stage TEXT NOT NULL CHECK (current_stage IN (
     'APPROVAL', 'TRANSPORT_ASSIGN', 'PICKUP_PENDING', 'IN_TRANSIT',
     'WAREHOUSE_RECEIPT', 'INSPECTION', 'CLOSURE_TYPE_PENDING', 'CLOSURE_SETTLEMENT',
-    'CLOSED', 'REJECTED'
+    'CLOSED', 'REJECTED', 'CANCELLED'
   )),
-  assigned_user_id UUID REFERENCES app_users(id),
-  assigned_transporter_id UUID REFERENCES transporters(id),
+  assigned_user_id UUID REFERENCES app_users(id) ON DELETE RESTRICT,
+  assigned_transporter_id UUID REFERENCES transporters(id) ON DELETE RESTRICT,
+  created_by UUID NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT,
   last_activity_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   closed_at TIMESTAMPTZ,
   UNIQUE (brand_id, return_code)
 );
+-- Composite indexes:
+--   (brand_id, current_stage, last_activity_at DESC)
+--   (brand_id, assigned_user_id, current_stage)
+--   (brand_id, dealer_id)
 
 CREATE TABLE return_line_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  invoice_number TEXT, -- Nullable for excess items added during Inspection
-  invoice_date DATE,
-  product_code TEXT NOT NULL,
+  product_id UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+  product_code TEXT NOT NULL, -- Snapshot of products.code
+  product_name TEXT NOT NULL, -- Snapshot of products.name
   unit_price_snapshot NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_price_snapshot >= 0),
+  invoice_number TEXT, -- Mandatory when is_excess_item = false; nullable only for Step 8 excess items
+  invoice_date DATE,   -- Mandatory when is_excess_item = false; nullable only for Step 8 excess items
   is_excess_item BOOLEAN NOT NULL DEFAULT false,
   init_total_qty INT NOT NULL DEFAULT 0 CHECK (init_total_qty >= 0),
   init_ok_qty INT NOT NULL DEFAULT 0 CHECK (init_ok_qty >= 0),
   init_scrap_qty INT NOT NULL DEFAULT 0 CHECK (init_scrap_qty >= 0),
   init_damaged_qty INT NOT NULL DEFAULT 0 CHECK (init_damaged_qty >= 0),
-  insp_total_qty INT,
-  insp_ok_qty INT,
-  insp_scrap_qty INT,
-  insp_damaged_qty INT,
+  insp_total_qty INT CHECK (insp_total_qty IS NULL OR insp_total_qty >= 0),
+  insp_ok_qty INT CHECK (insp_ok_qty IS NULL OR insp_ok_qty >= 0),
+  insp_scrap_qty INT CHECK (insp_scrap_qty IS NULL OR insp_scrap_qty >= 0),
+  insp_damaged_qty INT CHECK (insp_damaged_qty IS NULL OR insp_damaged_qty >= 0),
   CONSTRAINT chk_init_qty CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty),
+  CONSTRAINT chk_init_invoice_required CHECK (
+    is_excess_item = true
+    OR (
+      init_total_qty > 0
+      AND invoice_number IS NOT NULL
+      AND btrim(invoice_number) <> ''
+      AND invoice_date IS NOT NULL
+    )
+  ),
   CONSTRAINT chk_insp_qty CHECK (
     insp_total_qty IS NULL OR (insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty)
   )
+);
+
+CREATE TABLE ticket_attachments (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  file_type TEXT NOT NULL,
+  file_size_bytes INT NOT NULL CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880),
+  storage_path TEXT NOT NULL,
+  uploaded_by UUID NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE ticket_stage_history (
@@ -279,20 +323,22 @@ CREATE TABLE ticket_stage_history (
   ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
   stage TEXT NOT NULL,
-  actor_id UUID REFERENCES app_users(id),
+  assigned_to_user_id UUID REFERENCES app_users(id) ON DELETE RESTRICT,
+  acted_by_user_id UUID REFERENCES app_users(id) ON DELETE RESTRICT,
+  action TEXT NOT NULL,
+  remarks TEXT,
   entered_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  exited_at TIMESTAMPTZ,
-  elapsed_minutes INT
+  completed_at TIMESTAMPTZ
 );
 
 CREATE TABLE ticket_activity_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,
   brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-  actor_id UUID REFERENCES app_users(id),
-  action_type TEXT NOT NULL, -- CREATED, COMMENT, APPROVE, REJECT, REASSIGN, STAGE_CHANGE, OVERRIDE, FORCE_CLOSE
-  comment TEXT,
-  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  actor_user_id UUID REFERENCES app_users(id) ON DELETE RESTRICT,
+  event_type TEXT NOT NULL, -- CREATED, VALUE_OVERRIDDEN, DIRECT_TO_WAREHOUSE_BYPASS, ATTACHMENT_ADDED, COMMENT, APPROVE, REJECT, REASSIGN, STAGE_CHANGE, OVERRIDE
+  message TEXT NOT NULL,
+  meta JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ```

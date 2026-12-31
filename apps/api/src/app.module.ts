@@ -16,6 +16,8 @@ import { DoaModule } from './modules/doa/doa.module';
 import { HealthController } from './modules/health/health.controller';
 import { MasterDataModule } from './modules/master-data/master-data.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
+import { ReturnsModule } from './modules/returns/returns.module';
+import { StorageModule } from './modules/storage/storage.module';
 import { SuperAdminModule } from './modules/super-admin/super-admin.module';
 
 @Module({
@@ -32,6 +34,8 @@ import { SuperAdminModule } from './modules/super-admin/super-admin.module';
     BrandUsersModule,
     MasterDataModule,
     DoaModule,
+    StorageModule,
+    ReturnsModule,
   ],
   controllers: [HealthController],
   providers: [
