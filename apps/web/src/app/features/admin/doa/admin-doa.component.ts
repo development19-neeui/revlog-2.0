@@ -28,6 +28,7 @@ import { AuthService } from '../../../core/services/auth.service';
 import { DoaApiService } from '../../../core/services/doa-api.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
 import { FilterDrawerComponent } from '../../../shared/components/filter-drawer/filter-drawer.component';
+import { SkeletonComponent } from '../../../shared/components/skeleton/skeleton.component';
 import {
   filterReasonsByReturnType,
   resolveGroupAlias,
@@ -276,7 +277,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
 @Component({
   selector: 'app-admin-doa',
   standalone: true,
-  imports: [FormsModule, ReactiveFormsModule, FilterDrawerComponent],
+  imports: [FormsModule, ReactiveFormsModule, FilterDrawerComponent, SkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -391,7 +392,14 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
         </div>
 
         <div class="rl-table-wrap rounded-t-none border-0 shadow-none">
-          <table class="min-w-full divide-y divide-border text-left">
+          @if (loading()) {
+            <app-skeleton
+              variant="table"
+              [rows]="5"
+              [columns]="authService.isReadOnlyBrandView() ? 6 : 7"
+            />
+          } @else {
+            <table class="min-w-full divide-y divide-border text-left">
             <thead class="bg-elevated">
               <tr>
                 <th class="rl-th">{{ aliasFor('REGION') }}</th>
@@ -501,16 +509,13 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                     [attr.colspan]="authService.isReadOnlyBrandView() ? 6 : 7"
                     class="px-6 py-12 text-center text-body-md text-muted"
                   >
-                    {{
-                      loading()
-                        ? 'Loading Live DOA rules...'
-                        : 'No DOA rules match the current criteria. Unmatched tickets automatically route to the Brand Owner.'
-                    }}
+                    No DOA rules match the current criteria. Unmatched tickets automatically route to the Brand Owner.
                   </td>
                 </tr>
               }
             </tbody>
           </table>
+          }
         </div>
       </div>
 
@@ -810,6 +815,9 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                 </span>
               </div>
 
+              @if (loading()) {
+                <app-skeleton variant="select" />
+              } @else {
               <div class="relative">
                 <span
                   class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
@@ -872,6 +880,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                   </div>
                 }
               </div>
+              }
 
               <div class="space-y-2">
                 @for (
@@ -1279,6 +1288,7 @@ export class AdminDoaComponent implements OnInit {
   private readonly masterDataApi = inject(MasterDataApiService);
 
   readonly loading = signal<boolean>(false);
+  private initialLoadStarted = false;
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
 
@@ -1457,7 +1467,9 @@ export class AdminDoaComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    void this.loadAll();
+    if (!this.initialLoadStarted) {
+      void this.loadAll();
+    }
   }
 
   aliasFor(key: MetadataKey): string {
@@ -1509,6 +1521,7 @@ export class AdminDoaComponent implements OnInit {
       return;
     }
 
+    this.initialLoadStarted = true;
     this.loading.set(true);
     this.errorMessage.set(null);
 

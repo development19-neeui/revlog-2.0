@@ -37,6 +37,7 @@ interface DealerRow {
   phone: string | null;
   address: string;
   region_id: string;
+  status: boolean;
   legacy_mongo_id: string | null;
   created_at: string;
   updated_at: string;
@@ -52,7 +53,10 @@ export const DEALER_TEMPLATE_HEADERS = [
   'Phone',
   'Address',
   'Region',
+  'Status',
 ] as const;
+
+export const DEALER_DUMP_HEADERS = ['ID', ...DEALER_TEMPLATE_HEADERS] as const;
 
 @Injectable()
 export class DealersService {
@@ -65,6 +69,7 @@ export class DealersService {
     brandId: string,
     search?: string,
     regionId?: string,
+    status?: string,
   ): Promise<DealerRecord[]> {
     const supabase = this.requestSupabase.getClient();
     let query = supabase
@@ -76,6 +81,13 @@ export class DealersService {
     const trimmedRegionId = regionId?.trim();
     if (trimmedRegionId) {
       query = query.eq('region_id', trimmedRegionId);
+    }
+
+    const normalizedStatus = status?.trim().toUpperCase();
+    if (normalizedStatus === 'ACTIVE') {
+      query = query.eq('status', true);
+    } else if (normalizedStatus === 'INACTIVE') {
+      query = query.eq('status', false);
     }
 
     const trimmedSearch = search?.trim();
@@ -117,6 +129,7 @@ export class DealersService {
         phone: dto.phone?.trim() || null,
         address: dto.address.trim(),
         region_id: regionMeta.id,
+        status: dto.status ?? true,
       })
       .select('*')
       .single<DealerRow>();
@@ -172,6 +185,9 @@ export class DealersService {
         'REGION',
       );
       updatePayload['region_id'] = regionMeta.id;
+    }
+    if (dto.status !== undefined) {
+      updatePayload['status'] = dto.status;
     }
 
     const supabase = this.requestSupabase.getClient();
@@ -248,6 +264,7 @@ export class DealersService {
         { header: 'Phone', key: 'phone', width: 18 },
         { header: 'Address', key: 'address', width: 38 },
         { header: 'Region', key: 'region', width: 20 },
+        { header: 'Status', key: 'status', width: 14 },
       ];
 
       const dealers = await this.list(brandId);
@@ -263,6 +280,7 @@ export class DealersService {
           phone: d.phone ?? '',
           address: d.address,
           region: d.regionLabel ?? '',
+          status: d.status ? 'Active' : 'Inactive',
         });
       }
     } else {
@@ -276,6 +294,7 @@ export class DealersService {
         { header: 'Phone', key: 'phone', width: 18 },
         { header: 'Address', key: 'address', width: 38 },
         { header: 'Region', key: 'region', width: 20 },
+        { header: 'Status', key: 'status', width: 14 },
       ];
       sheet.addRow({
         code: '',
@@ -287,20 +306,26 @@ export class DealersService {
         phone: '+91 98765 00001',
         address: '14 MG Road, Bengaluru 560001',
         region: regions[0]?.metaValue ?? '',
+        status: 'Active',
       });
     }
 
     styleHeaderRow(sheet, includeDumpRows);
 
     const lookupsSheet = workbook.addWorksheet('_Lookups', { state: 'hidden' });
-    const maxLen = Math.max(regions.length, 1);
+    const statuses = ['Active', 'Inactive'];
+    const maxLen = Math.max(regions.length, statuses.length, 1);
     for (let i = 0; i < maxLen; i++) {
-      lookupsSheet.getRow(i + 1).values = [regions[i]?.metaValue ?? ''];
+      lookupsSheet.getRow(i + 1).values = [
+        regions[i]?.metaValue ?? '',
+        statuses[i] ?? '',
+      ];
     }
 
     const regionCol = includeDumpRows ? 'J' : 'I';
-    if (regions.length > 0) {
-      for (let rowIdx = 2; rowIdx <= 1000; rowIdx++) {
+    const statusCol = includeDumpRows ? 'K' : 'J';
+    for (let rowIdx = 2; rowIdx <= 1000; rowIdx++) {
+      if (regions.length > 0) {
         sheet.getCell(`${regionCol}${rowIdx}`).dataValidation = {
           type: 'list',
           allowBlank: false,
@@ -308,6 +333,12 @@ export class DealersService {
           showErrorMessage: true,
         };
       }
+      sheet.getCell(`${statusCol}${rowIdx}`).dataValidation = {
+        type: 'list',
+        allowBlank: true,
+        formulae: ["'_Lookups'!$B$1:$B$2"],
+        showErrorMessage: true,
+      };
     }
 
     const arrayBuffer = await workbook.xlsx.writeBuffer();
@@ -389,6 +420,7 @@ export class DealersService {
       const phone = readCellString(normalized, ['phone', 'mobile']);
       const address = readCellString(normalized, ['address', 'pickupaddress']);
       const rawRegion = readCellString(normalized, ['region']);
+      const rawStatus = readCellString(normalized, ['status']);
 
       let matchedTargetId: string | null = null;
 
@@ -559,6 +591,27 @@ export class DealersService {
         }
       }
 
+      let status = true;
+      if (rawStatus !== '') {
+        const lowerStatus = rawStatus.toLowerCase();
+        if (lowerStatus === 'active' || lowerStatus === 'true' || lowerStatus === '1') {
+          status = true;
+        } else if (
+          lowerStatus === 'inactive' ||
+          lowerStatus === 'false' ||
+          lowerStatus === '0'
+        ) {
+          status = false;
+        } else {
+          errors.push({
+            rowNumber,
+            column: 'Status',
+            value: rawStatus,
+            message: 'Status must be "Active" or "Inactive"',
+          });
+        }
+      }
+
       atomicPayloads.push({
         id: matchedTargetId,
         code: code || null,
@@ -570,6 +623,7 @@ export class DealersService {
         phone: phone || null,
         address,
         region_id: regionId,
+        status,
       });
     });
 
@@ -657,6 +711,7 @@ export class DealersService {
       address: row.address,
       regionId: row.region_id,
       regionLabel,
+      status: row.status !== false,
       legacyMongoId: row.legacy_mongo_id,
       createdAt: row.created_at,
       updatedAt: row.updated_at,

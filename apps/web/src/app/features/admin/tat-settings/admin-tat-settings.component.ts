@@ -24,6 +24,7 @@ import {
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { DoaApiService } from '../../../core/services/doa-api.service';
+import { SkeletonComponent } from '../../../shared/components/skeleton/skeleton.component';
 
 const FALLBACK_TAT_STAGES: readonly TatStage[] = [
   'APPROVAL',
@@ -176,7 +177,7 @@ export function isStageTatRowDirty(
 @Component({
   selector: 'app-admin-tat-settings',
   standalone: true,
-  imports: [DatePipe, ReactiveFormsModule],
+  imports: [DatePipe, ReactiveFormsModule, SkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -217,7 +218,14 @@ export function isStageTatRowDirty(
 
       <form [formGroup]="tatForm" class="rl-card p-0">
         <div class="rl-table-wrap border-0 shadow-none">
-          <table class="min-w-full divide-y divide-border text-left">
+          @if (loading()) {
+            <app-skeleton
+              variant="table"
+              [rows]="8"
+              [columns]="authService.isReadOnlyBrandView() ? 5 : 6"
+            />
+          } @else {
+            <table class="min-w-full divide-y divide-border text-left">
             <thead class="bg-elevated">
               <tr>
                 <th class="rl-th">Workflow Stage</th>
@@ -353,6 +361,7 @@ export function isStageTatRowDirty(
               }
             </tbody>
           </table>
+          }
         </div>
       </form>
     </section>
@@ -369,6 +378,7 @@ export class AdminTatSettingsComponent implements OnInit {
   readonly successMessage = signal<string | null>(null);
   readonly loadedSettings = signal<StageTatSettingDto[]>([]);
   readonly formTick = signal<number>(0);
+  private initialLoadStarted = false;
 
   readonly rowsArray = new FormArray<FormGroup<StageTatRowFormModel>>(
     SAFE_TAT_STAGES.map((stage) => {
@@ -397,7 +407,9 @@ export class AdminTatSettingsComponent implements OnInit {
   }
 
   ngOnInit(): void {
-    void this.loadSettings();
+    if (!this.initialLoadStarted) {
+      void this.loadSettings();
+    }
   }
 
   onRowInput(): void {
@@ -432,6 +444,7 @@ export class AdminTatSettingsComponent implements OnInit {
       return;
     }
 
+    this.initialLoadStarted = true;
     this.loading.set(true);
     this.errorMessage.set(null);
 

@@ -65,8 +65,9 @@ Each step delivers a vertical, runnable increment of RevLog 2.0 while closing ma
 | **Step 1** | Monorepo, Theme, PWA Shell, Core Auth & RLS | Running Angular \+ NestJS monorepo, Light/Dark theme toggle, Google Sign-In, JWT-forwarded RLS, /admin & /tracker shells. | LP-01, LP-03, LP-04, LP-12, LP-13 | Gemini 4 Carbon |
 | **Step 2** | Super Admin Governance, Brand Onboarding & User Roles | Brand registration, Super Admin Approve/Reject/Hold \+ Allowlist \+ Read-Only Brand Switcher, Business User self-onboarding & multi-role approval. | Governance & RBAC | Gemini 4 Carbon |
 | **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update (no pricing), Dealers CRUD, Multi-Region Transporters CRUD. | LP-08 (Pricing removed) | Gemini 4 Neon |
-| **Step 4** | Live DOA Matrix & Stage TAT Settings | DOA Matrix builder with UUID metadata FKs, `RETURN_VALUE` slabs, 4-tier specificity, live sequential evaluator \+ simulator, per-stage TAT & escalation interval settings. | LP-05, LP-06 | Gemini 4 Carbon |
-| **Step 4A** | DOA & Stage TAT UX Refinements, Clone Rule, Filter Drawer & Safari Select Fix | Global macOS/iPadOS Safari custom `<select>` styling, reusable right-side `<app-filter-drawer>` + list-header CTA retrofit, DOA full-parameter filter drawer, searchable approver combobox, Clone DOA Rule, and `PATCH /api/v1/admin/tat-settings/:stage` inline row Save. | UX & Single-Stage TAT | Gemini 4 Neon |
+| **Step 4** | Live DOA Matrix & Stage TAT Settings | DOA Matrix builder with slab-overlap validation, optional sub-reason, live sequential evaluator \+ unit tests, per-stage TAT & escalation interval settings. | LP-05, LP-06 | Gemini 4 Carbon |
+| **Step 4A** | DOA & Stage TAT UX Refinements | DOA Clone rule, searchable approver combobox, right-side `<app-filter-drawer>`, single-row TAT `PATCH`, Safari custom `<select>`. | UX & Accessibility | Gemini 4 Neon |
+| **Step 4B** | Admin UI Uniformity, Status & Shimmer Skeletons | `dealers.status` & `transporters.status` Active/Inactive + Excel dropdowns, Products filter drawer, Users tabular directory + Manage User modal, Metadata left sidebar, `<app-skeleton>` across all screens. | Master Data Lifecycle & UX | Gemini 4 Neon |
 | **Step 5** | Tracker Return Creation Wizard, Bulk Items & Uploads | iPad-first step-by-step Return Wizard, multi-invoice/product entry, Excel bulk item validation, image compression, signed Storage uploads, Direct-to-Warehouse bypass. | LP-07, LP-08, LP-09 | Gemini 4 Neon |
 | **Step 6** | Operational Dashboard, Search, TAT Filters & Audit Timeline | Minimal operational dashboard with stage KPI counts, drill-down, Return ID/Dealer search, Date/Value/Stage/In-charge/TAT filters, Ticket Detail & Activity Log. | Read-Only Super Admin Verified | Gemini 4 Neon |
 | **Step 7** | Live DOA Approvals & Isolated Multi-Brand Transporter Portal | Approve/Reject/Re-assign workflow, region-based transporter auto/manual assignment (with zero-region guard), isolated multi-brand Transporter pickup & docket flow. | LP-02, LP-10 | Gemini 4 Carbon |
@@ -739,6 +740,112 @@ Update these files so Steps 5–10 inherit these UI/UX conventions:
   \- Stage TAT single-row dirty state enabling only that row's inline Save button and calling \`PATCH\` for that single stage.  
 \- Run \`npm run lint\`, \`npm run typecheck\`, and \`npm run test\` — resolve all errors before finishing.
 
+### **Step 4b: Admin UI Uniformity, Dealers/Transporters `Status`, Metadata Sidebar & Shimmer Skeletons**
+
+### **Inputs / Documents to Attach in Antigravity IDE:**
+
+* `GEMINI.md`  
+* `.agents/rules/revlog-standards.md`  
+* `.agents/skills/build-vertical-slice/SKILL.md`  
+* `docs/design/DESIGN_SYSTEM.md`  
+* `docs/architecture/technical_architecture_and_db.md`  
+* `docs/playbook/RevLog_2.0_10_Step_Playbook.md`
+
+**Antigravity Prompt (Copy & Paste):**  
+Using the \`build-vertical-slice\` skill and following \`.agents/rules/revlog-standards.md\`, \`GEMINI.md\`, and \`docs/design/DESIGN\_SYSTEM.md\`, execute \*\*Step 4B (Admin UI Uniformity, Dealers/Transporters Active-Inactive Status, Metadata Left-Sidebar Redesign & Standardized Gradient Shimmer Skeletons)\*\* before we begin Step 5\.
+
+\#\#\# Task 1: Sync All Project Documentation First  
+Update these 6 files so Steps 5–10 inherit every Step 4B standard automatically:  
+1\. \*\*\`docs/design/DESIGN\_SYSTEM.md\` & \`.agents/rules/revlog-standards.md\`:\*\*  
+   \- \*\*Mandatory Gradient Shimmer Skeleton Standard:\*\* Never display raw \`"Loading..."\` text or generic spinners for API-backed data. Every table, dropdown/select, searchable combobox, modal form, and page shell MUST use the shared \`\<app-skeleton\>\` component with theme-aware CSS gradient shimmer animation (\`var(--color-bg-elevated)\` \-\> \`var(--color-border)\`, Light & Dark safe, respecting \`prefers-reduced-motion\`).  
+   \- \*\*Uniform Directory Table Standard:\*\* All Admin list views (\`/admin/users\`, \`/admin/products\`, \`/admin/dealers\`, \`/admin/transporters\`, \`/admin/doa\`, \`/admin/metadata\`) must share the exact same compact toolbar (\`Search\`, \`Filter\` button with active count badge opening \`\<app-filter-drawer\>\`, record count badge, and primary CTA button inside the list header) with clean tabular rows—no redundant top KPI cards or inline role-toggle cards.  
+   \- \*\*Grouped Settings Sidebar Standard:\*\* Multi-group configuration screens like \`/admin/metadata\` must use a left vertical grouped rail (\~250px on desktop, collapsible selector/drawer on tablet & mobile) rather than horizontal tabs nested inside top navigation tabs.  
+2\. \*\*\`.agents/skills/build-vertical-slice/SKILL.md\`:\*\*  
+   \- Under \*\*Step 5: Frontend (\`apps/web/\`)\*\*, add a mandatory requirement to use \`\<app-skeleton\>\` for every API-loading component (tables, dropdowns, comboboxes, modals) and follow the uniform Directory Table \+ \`\<app-filter-drawer\>\` pattern.  
+3\. \*\*\`GEMINI.md\`, \`docs/architecture/technical\_architecture\_and\_db.md\`, and \`docs/playbook/RevLog\_2.0\_10\_Step\_Playbook.md\`:\*\*  
+   \- Insert \*\*Step 4B\*\* between Step 4A and Step 5 in the Roadmap.  
+   \- Document \`dealers.status BOOLEAN NOT NULL DEFAULT true\` and \`transporters.status BOOLEAN NOT NULL DEFAULT true\`, and lock their downstream behavior for Steps 5 & 7:  
+     \- Inactive Dealers (\`status \= false\`) are hidden from new Return Creation dropdowns in Step 5 while preserving all historical return tickets.  
+     \- Inactive Transporters (\`status \= false\`) are excluded from new regional assignments in Step 7 while still able to complete any already-assigned in-flight pickups.
+
+\---
+
+\#\#\# Task 2: Database Migration (\`supabase/migrations/\*\_step4b\_dealers\_transporters\_status.sql\`)  
+\- \`ALTER TABLE dealers ADD COLUMN IF NOT EXISTS status BOOLEAN NOT NULL DEFAULT true;\`  
+\- \`ALTER TABLE transporters ADD COLUMN IF NOT EXISTS status BOOLEAN NOT NULL DEFAULT true;\`  
+\- Add composite indexes \`idx\_dealers\_brand\_status ON dealers (brand\_id, status)\` and \`idx\_transporters\_brand\_status ON transporters (brand\_id, status)\`.  
+\- Verify existing RLS policies cover the new \`status\` columns cleanly (Brand Admins / Co-Brand Admins full CRUD; internal Business Users SELECT; Super Admin SELECT-only).
+
+\---
+
+\#\#\# Task 3: Shared Types & NestJS API Updates (\`packages/shared-types/\` & \`apps/api/\`)  
+1\. \*\*Shared Types:\*\* Add \`status: boolean\` to Dealer and Transporter DTOs (create, update, response) and add \`status?: 'ALL' \| 'ACTIVE' \| 'INACTIVE'\` to Dealer, Transporter, and Product filter DTOs, plus \`minPrice\` / \`maxPrice\` to Product filter DTOs.  
+2\. \*\*Products Filter Support (\`apps/api/src/modules/master-data/\`):\*\*  
+   \- Ensure \`GET /api/v1/admin/products\` supports filtering by \`productTypeId\`, \`productGroupId\`, \`productCategoryId\`, \`minPrice\`, \`maxPrice\`, and \`status\` (\`ACTIVE\` / \`INACTIVE\`) alongside \`search\`.  
+3\. \*\*Dealers & Transporters Status \+ Atomic Excel Bulk Template & Dump:\*\*  
+   \- Support \`status\` in single-record CRUD (\`POST\`, \`PATCH\`) and add a lightweight status toggle support (\`PATCH /api/v1/admin/dealers/:id\` and \`/transporters/:id\`).  
+   \- Support \`status\` query filtering in \`GET /api/v1/admin/dealers\` and \`GET /api/v1/admin/transporters\`.  
+   \- Update \`exceljs\` \*\*Template\*\* and \*\*Bulk Dump\*\* exports for BOTH Dealers and Transporters to include a \`Status\` column (\`Active\` / \`Inactive\` Excel dropdown powered by \`\_Lookups\`), defaulting blank \`Status\` on new Template rows to \`Active\` and rejecting invalid values atomically in \`POST .../bulk\` (matching Products behavior 1-to-1).
+
+\---
+
+\#\#\# Task 4: Reusable Gradient Shimmer Skeleton System (\`apps/web/src/app/shared/components/skeleton/\`)  
+1\. Add theme-aware shimmer keyframes and tokens in \`apps/web/src/styles/theme.css\` (using \`var(--color-bg-elevated)\` and \`var(--color-border)\`—zero hardcoded hex colors—and \`@media (prefers-reduced-motion: reduce)\` fallback).  
+2\. Build a standalone \`\<app-skeleton\>\` component (\`OnPush\`, Signals) supporting reusable variants:  
+   \- \`variant="table"\` (\`rows\`, \`columns\`) — renders shimmer rows matching exact directory table geometry.  
+   \- \`variant="select"\` — renders a 44px shimmer bar replacing \`\<select\>\` or searchable comboboxes while options load from API.  
+   \- \`variant="form"\` (\`fields\`) — renders label \+ input shimmer blocks inside modals/drawers.  
+   \- \`variant="text"\` / \`variant="card"\` / \`variant="sidebar"\` — for badges, sidebar rails, and page shells.  
+3\. \*\*Retrofit All Existing Screens (Steps 1–4A):\*\* Replace all raw \`"Loading..."\` strings and plain spinners across \`/admin/super\`, \`/admin/users\`, \`/admin/metadata\`, \`/admin/products\`, \`/admin/dealers\`, \`/admin/transporters\`, \`/admin/doa\`, \`/admin/settings/tat\`, \`/onboarding\`, and modal dropdowns/approver comboboxes with \`\<app-skeleton\>\`.
+
+\---
+
+\#\#\# Task 5: Admin Console UI Uniformity & Module Redesigns (\`apps/web/src/app/features/admin/\`)  
+Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colors, standalone components, Signals, \`@if\`/\`@for\`, \`OnPush\`, \`44px\` touch targets, Safari custom \`\<select\>\`):
+
+1\. \*\*Products Right-Side Filter Drawer (\`/admin/products\`):\*\*  
+   \- Add the \`Filter\` button (with active filter count badge) inside the Products list toolbar matching Dealers and Transporters.  
+   \- Open \`\<app-filter-drawer\>\` containing: \`Product Type\` (using brand alias), \`Product Group\` (using brand alias), \`Product Category\` (using brand alias), \`Price Range\` (\`Min Price\` and \`Max Price\` numeric inputs), and \`Status\` (\`All\` / \`Active\` / \`Inactive\`), with \`Clear\` and \`Apply Filters\` buttons.
+
+2\. \*\*Dealers & Transporters Active/Inactive Status (\`/admin/dealers\` & \`/admin/transporters\`):\*\*  
+   \- Display a \`STATUS\` column with crisp \`Active\` / \`Inactive\` badges (matching \`/admin/products\`), allow toggling Active/Inactive (in the row action or Edit modal, disabled in Super Admin Read-Only mode), and add \`Status\` (\`All\` / \`Active\` / \`Inactive\`) into both right-side \`\<app-filter-drawer\>\` panels.
+
+3\. \*\*Users & Roles Tabular Redesign (\`/admin/users\`):\*\*  
+   \- \*\*Remove\*\* the 4 top KPI cards, the redundant status pill bar (\`ALL\`, \`PENDING\`, \`APPROVED\`, \`REJECTED\`), the \`Refresh Queue\` button, and the expanded inline role-toggle cards.  
+   \- \*\*Adopt the exact \`/admin/dealers\` Directory Table layout:\*\*  
+     \- If \`pendingCount \> 0\`, show a single compact subtle alert strip above the table (e.g., \*"X pending business user request(s) awaiting approval"\* with a quick \`"View Pending"\` button). Hide this strip completely when \`pendingCount \=== 0\`.  
+     \- Single toolbar inside the list card: \`Search\` (code, name, email, dept), \`Filter\` button (with active count badge opening \`\<app-filter-drawer\>\` containing \`Status\`, \`Role\`, \`Region\`, and \`Brand Admin\` filters), and total \`User(s)\` count badge.  
+     \- Clean compact table columns: \`CODE\`, \`USER & CONTACT\` (name, email, phone), \`REGION & DEPT\` (region badge, department/designation), \`STATUS\` (\`Pending\` / \`Approved\` / \`Rejected\` badge), \`ROLES & ACCESS\` (compact \`Brand Owner\` / \`Co-Brand Admin\` badge \+ role count/chips), and \`ACTIONS\` (\`Edit\` for approved/rejected, \`Review\` for pending).  
+   \- \*\*Unified "Manage User" Modal:\*\* Clicking \`Edit\` or \`Review\` opens one clean modal containing:  
+     \- Employee Profile fields (\`Code\`, \`Region\`, \`Department\`, \`Function\`, \`Designation\`).  
+     \- If \`PENDING\`: prominent \`Approve\` / \`Reject\` actions.  
+     \- \`Brand Admin Access\` toggle (locked with \`"Brand Owner"\` badge for the original brand owner).  
+     \- Stage Write Roles checkboxes with \`GENERAL (Default — Read-Only Tracker)\` locked and always checked for approved users.  
+     \- Disable all write controls automatically in Super Admin Read-Only mode.
+
+4\. \*\*Metadata Left Vertical Sidebar \+ Uniform Table Redesign (\`/admin/metadata\`):\*\*  
+   \- \*\*Remove\*\* the 9 wrapped horizontal pill tabs and \*\*remove\*\* the permanent inline \`"Add Entry"\` form card above the table.  
+   \- \*\*Left Vertical Grouped Rail (\~250px on desktop; clean dropdown/drawer switcher on tablet & mobile):\*\*  
+     \- \*\*Organization:\*\* \`Region\`  
+     \- \*\*Return Classification:\*\* \`Return Types\`, \`Return Reasons\`, \`Return Sub-Reasons\`, \`Purchase Durations\`, \`Return Value Slabs\`  
+     \- \*\*Product Catalog:\*\* \`Product Types\`, \`Product Groups\`, \`Product Categories\`  
+     \- Each item displays the brand's configured \*\*Group Alias\*\* and active item count badge.  
+   \- \*\*Right Uniform Directory Panel (matching \`/admin/dealers\`):\*\*  
+     \- Header showing selected group's Alias, canonical key subtitle, and compact \`Edit Group Alias\` button.  
+     \- Toolbar inside the list card: \`Search\`, \`Filter\` button (opening \`\<app-filter-drawer\>\` with \`Status\` \+ cascading \`Return Type\`/\`Return Reason\` filters when applicable), count badge, and primary \*\*\`+ Add \[Group Alias\]\`\*\* CTA button.  
+     \- Clicking \`+ Add\` or \`Edit\` opens a clean \*\*Add / Edit Metadata Modal\*\* (preserving cascading Return Type \-\> Return Reason selector for Sub-Reasons, Min/Max Value slab inputs for Return Value Slabs, Description field, canonical validation, and \`409 Conflict\` delete-protection warning).
+
+\---
+
+\#\#\# Task 6: Unit Tests & Quality Gates  
+\- \*\*Jest (\`apps/api\`):\*\* Add unit tests for \`dealers.status\` & \`transporters.status\` CRUD, filtering, and atomic Excel Bulk Upload/Dump \`Status\` validation, plus \`products\` price-range & status filtering.  
+\- \*\*Vitest (\`apps/web\`):\*\* Add/update unit tests for:  
+  \- \`\<app-skeleton\>\` rendering across \`table\`, \`select\`, and \`form\` variants.  
+  \- \`/admin/products\` Filter Drawer (type/group/category/price range/status).  
+  \- \`/admin/users\` tabular view \+ opening the Manage User modal (owner lock \+ \`GENERAL\` role lock).  
+  \- \`/admin/metadata\` grouped left sidebar switching \+ opening the Add/Edit modal.  
+\- Run \`npm run lint\`, \`npm run typecheck\`, and \`npm run test\` — resolve all errors before finishing.
+
 ### **Step 5: RevLog Tracker — iPad-First Return Creation Wizard, Bulk Item Upload & Compressed Attachments**
 
 > * **Recommended AI Pro Model:** Gemini 4 Neon  
@@ -770,7 +877,7 @@ Update these files so Steps 5–10 inherit these UI/UX conventions:
 
 ``3. **Angular iPad-First Return Creation Wizard (`apps/web/src/app/features/tracker/create-return/`):**``  
    ``- Clean 5-step guided wizard (one focused section per screen, large `>= 44px` touch targets, `ChangeDetectionStrategy.OnPush`, Signals):``  
-     `1. **Select Dealer** (searchable brand dealers; displays auto-pulled Region).`  
+     `1. **Select Dealer** (searchable active brand dealers where status = true — inactive dealers hidden from new return creation while preserving historical tickets; displays auto-pulled Region).`  
      `2. **Invoices & Products** (toggle between Manual Multi-Invoice/Multi-Product entry with live OK+Scrap+Damaged==Total validation OR Bulk Excel upload with downloadable template and inline red error highlighting).`  
      `3. **Return Value & Classification** (Manual Return Value input, cascading Return Type -> Return Reason -> Optional Sub-Reason from brand Metadata, free-text Description).`  
      ``4. **Attachments** (up to 5 files, `<= 5 MB` each; compress images on frontend with `browser-image-compression` before uploading; in-app image/PDF preview + limit warnings).``  
@@ -840,7 +947,7 @@ Update these files so Steps 5–10 inherit these UI/UX conventions:
    ``- Create strictly isolated SQL view `v_transporter_tickets` joining `return_tickets`, `brands`, `dealers`, `transporters`, and `transport_records` exposing ONLY: `ticket_id`, `return_code`, `brand_id`, `brand_name`, `warehouse_address`, `dealer_name`, `dealer_address`, `dealer_phone`, `current_stage`, `transporter_id`, `transporter_email`, pickup/docket fields, and a JSON aggregation of product SKU + `init_total_qty` (ZERO `initial_value`, `return_reason`, `description`, or internal comments — LP-02).``
 
 ``2. **NestJS Stage 2 Approval Endpoints (`apps/api/src/modules/returns/`):**``  
-   ``- `POST /api/v1/tracker/returns/:id/approve`: Verifies caller is current `assigned_user_id`. Logs approval, queries live `DoaService.resolveNextApprover()`. If another approver remains, updates `assigned_user_id`. If all approvers complete, closes `APPROVAL` stage TAT and evaluates Transporters where `ticket.region = ANY(transporters.regions)`:``  
+   ``- `POST /api/v1/tracker/returns/:id/approve`: Verifies caller is current `assigned_user_id`. Logs approval, queries live `DoaService.resolveNextApprover()`. If another approver remains, updates `assigned_user_id`. If all approvers complete, closes `APPROVAL` stage TAT and evaluates active Transporters (`status = true`) where `ticket.region_id = ANY(transporters.region_ids)` (inactive transporters are excluded from new assignments while still able to complete already-assigned in-flight pickups):``  
      ``- If `count == 1`: Auto-assigns transporter, moves to `PICKUP_PENDING`.``  
      ``- If `count > 1` OR `count == 0`: Moves to `TRANSPORT_ASSIGN` assigned to Brand Admin.``  
    ``- `POST /api/v1/tracker/returns/:id/reject`: Mandatory remarks. Transitions ticket to terminal `REJECTED`, sets `closed_at = now()`, locks ticket (`409 Conflict` on any future mutation).``  

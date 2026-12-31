@@ -8,6 +8,7 @@ import type {
   BulkImportErrorDto,
   BulkImportResultDto,
   PaginatedResult,
+  ProductFilterQueryDto,
   ProductRecord,
 } from '@revlog/shared-types';
 import * as ExcelJS from 'exceljs';
@@ -68,6 +69,7 @@ export class ProductsService {
     page = 1,
     limit = 25,
     onlyActive?: boolean,
+    filters?: ProductFilterQueryDto,
   ): Promise<PaginatedResult<ProductRecord>> {
     const safePage = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
     const safeLimit =
@@ -83,8 +85,33 @@ export class ProductsService {
       .order('updated_at', { ascending: false })
       .range(from, to);
 
-    if (onlyActive) {
+    if (filters?.status === 'ACTIVE' || (filters?.status === undefined && onlyActive)) {
       query = query.eq('status', true);
+    } else if (filters?.status === 'INACTIVE') {
+      query = query.eq('status', false);
+    }
+
+    const trimmedTypeId = filters?.productTypeId?.trim();
+    if (trimmedTypeId) {
+      query = query.eq('product_type_id', trimmedTypeId);
+    }
+
+    const trimmedGroupId = filters?.productGroupId?.trim();
+    if (trimmedGroupId) {
+      query = query.eq('product_group_id', trimmedGroupId);
+    }
+
+    const trimmedCategoryId = filters?.productCategoryId?.trim();
+    if (trimmedCategoryId) {
+      query = query.eq('product_category_id', trimmedCategoryId);
+    }
+
+    if (filters?.minPrice !== undefined && Number.isFinite(filters.minPrice)) {
+      query = query.gte('price', filters.minPrice);
+    }
+
+    if (filters?.maxPrice !== undefined && Number.isFinite(filters.maxPrice)) {
+      query = query.lte('price', filters.maxPrice);
     }
 
     const trimmedSearch = search?.trim();

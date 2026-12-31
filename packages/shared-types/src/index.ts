@@ -269,6 +269,32 @@ export interface ProductRecord {
   updatedAt: string;
 }
 
+export type MasterStatusFilter = 'ALL' | 'ACTIVE' | 'INACTIVE';
+
+export interface ProductFilterQueryDto {
+  search?: string;
+  page?: number;
+  limit?: number;
+  productTypeId?: string;
+  productGroupId?: string;
+  productCategoryId?: string;
+  minPrice?: number;
+  maxPrice?: number;
+  status?: MasterStatusFilter;
+}
+
+export interface DealerFilterQueryDto {
+  search?: string;
+  regionId?: string;
+  status?: MasterStatusFilter;
+}
+
+export interface TransporterFilterQueryDto {
+  search?: string;
+  regionId?: string;
+  status?: MasterStatusFilter;
+}
+
 export interface PaginatedResult<T> {
   items: T[];
   total: number;
@@ -289,9 +315,36 @@ export interface DealerRecord {
   address: string;
   regionId: string;
   regionLabel: string | null;
+  status: boolean;
   legacyMongoId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CreateDealerInputDto {
+  code?: string;
+  name: string;
+  companyName?: string;
+  businessType?: string;
+  customerType?: string;
+  email?: string;
+  phone?: string;
+  address: string;
+  regionId: string;
+  status?: boolean;
+}
+
+export interface UpdateDealerInputDto {
+  code?: string;
+  name?: string;
+  companyName?: string;
+  businessType?: string;
+  customerType?: string;
+  email?: string | null;
+  phone?: string | null;
+  address?: string;
+  regionId?: string;
+  status?: boolean;
 }
 
 export interface TransporterRegionSummary {
@@ -309,9 +362,30 @@ export interface TransporterRecord {
   email: string;
   phone: string | null;
   requirements: Record<string, unknown>;
+  status: boolean;
   legacyMongoId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CreateTransporterInputDto {
+  code?: string;
+  name: string;
+  regionIds: string[];
+  email: string;
+  phone?: string;
+  requirements?: Record<string, unknown>;
+  status?: boolean;
+}
+
+export interface UpdateTransporterInputDto {
+  code?: string;
+  name?: string;
+  regionIds?: string[];
+  email?: string;
+  phone?: string | null;
+  requirements?: Record<string, unknown>;
+  status?: boolean;
 }
 
 // ----------------------------------------------------------------------------

@@ -15,11 +15,12 @@ import {
 import type { SuperAdminAllowlistEntry } from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { SuperAdminApiService } from '../../../core/services/super-admin-api.service';
+import { SkeletonComponent } from '../../../shared/components/skeleton/skeleton.component';
 
 @Component({
   selector: 'app-super-admin-allowlist',
   standalone: true,
-  imports: [ReactiveFormsModule, DatePipe],
+  imports: [ReactiveFormsModule, DatePipe, SkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -90,7 +91,10 @@ import { SuperAdminApiService } from '../../../core/services/super-admin-api.ser
       }
 
       <div class="rl-table-wrap">
-        <table class="min-w-full divide-y divide-border">
+        @if (loading()) {
+          <app-skeleton variant="table" [rows]="4" [columns]="3" />
+        } @else {
+          <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
               <th class="rl-th">Authorized Google Email</th>
@@ -147,12 +151,13 @@ import { SuperAdminApiService } from '../../../core/services/super-admin-api.ser
             } @empty {
               <tr>
                 <td colspan="3" class="px-4 py-10 text-center text-body-md text-muted">
-                  {{ loading() ? 'Loading allowlist...' : 'No entries found.' }}
+                  No entries found.
                 </td>
               </tr>
             }
           </tbody>
         </table>
+        }
       </div>
     </section>
   `,

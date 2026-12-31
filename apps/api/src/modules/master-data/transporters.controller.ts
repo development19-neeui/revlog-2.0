@@ -51,8 +51,9 @@ export class TransportersController {
     @CurrentTenant() tenant: TenantContext,
     @Query('search') search?: string,
     @Query('regionId') regionId?: string,
+    @Query('status') status?: string,
   ): Promise<TransporterRecord[]> {
-    return this.transportersService.list(tenant.brandId, search, regionId);
+    return this.transportersService.list(tenant.brandId, search, regionId, status);
   }
 
   @Get('template')

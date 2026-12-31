@@ -26,8 +26,9 @@ When the user asks to execute a step from the **10-Step Vertical Delivery Roadma
 ## Step 5: Frontend (`apps/web/`)
 1. Consult `@docs/design/DESIGN_SYSTEM.md` (and fetch the mapped reference screen from the connected `RevLog 2.0` Stitch MCP project if layout cues are needed) before building new screens. **Adapt the visual layout strictly to the step's locked functional spec in `GEMINI.md` and the Playbook rather than copying Stitch mockups verbatim.**
 2. Implement lazy-loaded Angular 22 standalone components using Signals (`signal`, `computed`), `@if` / `@for` / `@switch`, `ChangeDetectionStrategy.OnPush`, and `theme.css` variables / `.rl-*` shared primitives (Light & Dark modes verified; zero hardcoded hex colors).
-3. Ensure Desktop-first clarity for `/admin/*` and iPad-first responsive ergonomics (`>= 44px` minimum touch targets) for `/tracker/*` screens.
-4. Write Vitest unit tests for forms, validators, and component signal state.
+3. Use the shared `<app-skeleton>` gradient shimmer component (`table`, `select`, `form`, `text`, `card`, `sidebar` variants) for every API-loading component (tables, dropdowns, comboboxes, modals, and shells—never raw `"Loading..."` strings or plain spinners), and follow the uniform Directory Table + `<app-filter-drawer>` + Grouped Settings Sidebar standards.
+4. Ensure Desktop-first clarity for `/admin/*` and iPad-first responsive ergonomics (`>= 44px` minimum touch targets) for `/tracker/*` screens.
+5. Write Vitest unit tests for forms, validators, and component signal state.
 
 ## Step 6: Verification & Tracker Update
 1. Run `npm run lint`, `npm run typecheck`, and `npm run test` (Jest + Vitest), fixing all errors before finishing.

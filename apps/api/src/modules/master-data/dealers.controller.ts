@@ -45,8 +45,9 @@ export class DealersController {
     @CurrentTenant() tenant: TenantContext,
     @Query('search') search?: string,
     @Query('regionId') regionId?: string,
+    @Query('status') status?: string,
   ): Promise<DealerRecord[]> {
-    return this.dealersService.list(tenant.brandId, search, regionId);
+    return this.dealersService.list(tenant.brandId, search, regionId, status);
   }
 
   @Get('template')

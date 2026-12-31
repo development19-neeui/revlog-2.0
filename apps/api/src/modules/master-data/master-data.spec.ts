@@ -7,7 +7,11 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import * as ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
 import type { RequestSupabaseService } from '../../database/supabase-user-client.factory';
-import { DealersService } from './dealers.service';
+import {
+  DEALER_DUMP_HEADERS,
+  DEALER_TEMPLATE_HEADERS,
+  DealersService,
+} from './dealers.service';
 import {
   doReturnValueSlabsOverlap,
   MetadataService,
@@ -18,7 +22,11 @@ import {
   PRODUCT_TEMPLATE_HEADERS,
   ProductsService,
 } from './products.service';
-import { TransportersService } from './transporters.service';
+import {
+  TRANSPORTER_DUMP_HEADERS,
+  TRANSPORTER_TEMPLATE_HEADERS,
+  TransportersService,
+} from './transporters.service';
 
 function makeWorkbookBuffer(
   rows: Array<Array<string | number>>,
@@ -966,6 +974,434 @@ describe('Step 3, Step 3A & Step 3B — Master Data, Metadata Delete Protection 
             email: 'safe@carrier.example.com',
             region_ids: [regionNorthId, regionWestId],
             requirements: { notes: 'Tail-lift required' },
+            status: true,
+          }),
+        ],
+      });
+    });
+  });
+
+  describe('Step 4B — Products Price/Status Filters & Dealers/Transporters Status CRUD + Excel Dropdowns', () => {
+    it('applies productTypeId, productGroupId, productCategoryId, minPrice, maxPrice, and status filters in ProductsService.list', async () => {
+      const eqCalls: Array<[string, unknown]> = [];
+      const gteCalls: Array<[string, unknown]> = [];
+      const lteCalls: Array<[string, unknown]> = [];
+
+      const queryBuilder: Record<string, jest.Mock> = {
+        eq: jest.fn((col: string, val: unknown): Record<string, jest.Mock> => {
+          eqCalls.push([col, val]);
+          return queryBuilder;
+        }),
+        gte: jest.fn((col: string, val: unknown): Record<string, jest.Mock> => {
+          gteCalls.push([col, val]);
+          return queryBuilder;
+        }),
+        lte: jest.fn((col: string, val: unknown): Record<string, jest.Mock> => {
+          lteCalls.push([col, val]);
+          return queryBuilder;
+        }),
+        order: jest.fn((): Record<string, jest.Mock> => queryBuilder),
+        range: jest.fn((): Record<string, jest.Mock> => queryBuilder),
+        or: jest.fn((): Record<string, jest.Mock> => queryBuilder),
+        returns: jest.fn().mockResolvedValue({
+          data: [],
+          count: 0,
+          error: null,
+        }),
+      };
+
+      const mockSupabase = {
+        from: jest.fn(() => ({
+          select: () => queryBuilder,
+        })),
+      } as unknown as SupabaseClient;
+
+      const service = new ProductsService(
+        { getClient: () => mockSupabase } as unknown as RequestSupabaseService,
+        {
+          getItemsByIds: jest.fn().mockResolvedValue(new Map()),
+        } as unknown as MetadataService,
+      );
+
+      await service.list(brandA, 'drill', 1, 25, false, {
+        productTypeId: typePowerToolId,
+        productGroupId: groupCordlessId,
+        productCategoryId: catDrillsId,
+        minPrice: 1000,
+        maxPrice: 5000,
+        status: 'INACTIVE',
+      });
+
+      expect(eqCalls).toEqual(
+        expect.arrayContaining([
+          ['brand_id', brandA],
+          ['status', false],
+          ['product_type_id', typePowerToolId],
+          ['product_group_id', groupCordlessId],
+          ['product_category_id', catDrillsId],
+        ]),
+      );
+      expect(gteCalls).toEqual([['price', 1000]]);
+      expect(lteCalls).toEqual([['price', 5000]]);
+    });
+
+    it('supports Dealers status filter, PATCH status toggle, Status Excel dropdowns, and atomic invalid-Status rejection', async () => {
+      const eqCalls: Array<[string, unknown]> = [];
+      const updateSpy = jest.fn((payload: Record<string, unknown>) => ({
+        eq: () => ({
+          eq: () => ({
+            select: () => ({
+              maybeSingle: jest.fn().mockResolvedValue({
+                data: {
+                  id: existingDealerId,
+                  brand_id: brandA,
+                  code: 'DLR-0001',
+                  name: 'Apex Hardware',
+                  company_name: null,
+                  business_type: null,
+                  customer_type: null,
+                  email: 'apex@dealer.example.com',
+                  phone: null,
+                  address: '14 MG Road, Bengaluru',
+                  region_id: regionSouthId,
+                  status: Boolean(payload['status']),
+                  legacy_mongo_id: null,
+                  created_at: '2026-01-04T00:00:00Z',
+                  updated_at: '2026-01-04T00:00:00Z',
+                },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }));
+
+      const listQuery: Record<string, jest.Mock> = {
+        eq: jest.fn((col: string, val: unknown): Record<string, jest.Mock> => {
+          eqCalls.push([col, val]);
+          return listQuery;
+        }),
+        order: jest.fn((): Record<string, jest.Mock> => listQuery),
+        returns: jest.fn().mockResolvedValue({
+          data: [
+            {
+              id: existingDealerId,
+              brand_id: brandA,
+              code: 'DLR-0001',
+              name: 'Apex Hardware',
+              company_name: null,
+              business_type: null,
+              customer_type: null,
+              email: 'apex@dealer.example.com',
+              phone: null,
+              address: '14 MG Road, Bengaluru',
+              region_id: regionSouthId,
+              status: false,
+              legacy_mongo_id: null,
+              created_at: '2026-01-04T00:00:00Z',
+              updated_at: '2026-01-04T00:00:00Z',
+            },
+          ],
+          error: null,
+        }),
+      };
+
+      const rpcSpy = jest.fn().mockResolvedValue({
+        data: { insertedCount: 1, updatedCount: 1, totalProcessed: 2 },
+        error: null,
+      });
+
+      const mockSupabase = {
+        rpc: rpcSpy,
+        from: jest.fn(() => ({
+          select: () => listQuery,
+          update: updateSpy,
+        })),
+      } as unknown as SupabaseClient;
+
+      const mockMetadata = {
+        getActiveItemsByKey: jest.fn().mockResolvedValue([
+          { id: regionSouthId, metaValue: 'South', normalizedValue: 'south' },
+        ]),
+        getItemsByIds: jest.fn().mockResolvedValue(
+          new Map([[regionSouthId, { id: regionSouthId, metaValue: 'South' }]]),
+        ),
+      } as unknown as MetadataService;
+
+      const service = new DealersService(
+        { getClient: () => mockSupabase } as unknown as RequestSupabaseService,
+        mockMetadata,
+      );
+
+      // 1. Filter by INACTIVE
+      const inactiveRows = await service.list(brandA, undefined, undefined, 'INACTIVE');
+      expect(eqCalls).toContainEqual(['status', false]);
+      expect(inactiveRows[0]?.status).toBe(false);
+
+      // 2. Toggle status via update()
+      const toggled = await service.update(brandA, existingDealerId, {
+        status: false,
+      });
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ status: false }),
+      );
+      expect(toggled.status).toBe(false);
+
+      // 3. Template & Dump include Status column + _Lookups dropdown
+      const tplBuf = await service.generateTemplateWorkbook(brandA);
+      const tplWb = new ExcelJS.Workbook();
+      await tplWb.xlsx.load(tplBuf as unknown as ExcelJS.Buffer);
+      const tplSheet = tplWb.getWorksheet('Dealers')!;
+      expect((tplSheet.getRow(1).values as string[]).slice(1)).toEqual([
+        ...DEALER_TEMPLATE_HEADERS,
+      ]);
+      expect(tplSheet.getCell('J2').dataValidation?.formulae).toEqual([
+        "'_Lookups'!$B$1:$B$2",
+      ]);
+
+      const dumpBuf = await service.generateDumpWorkbook(brandA);
+      const dumpWb = new ExcelJS.Workbook();
+      await dumpWb.xlsx.load(dumpBuf as unknown as ExcelJS.Buffer);
+      const dumpSheet = dumpWb.getWorksheet('Dealers')!;
+      expect((dumpSheet.getRow(1).values as string[]).slice(1)).toEqual([
+        ...DEALER_DUMP_HEADERS,
+      ]);
+      expect(dumpSheet.getCell('K2').value).toBe('Inactive');
+
+      // 4. Invalid Status ("Archived") rejects entire Dealers bulk upload atomically
+      const badStatusBuf = makeWorkbookBuffer([
+        ['Code', 'Name', 'Email', 'Address', 'Region', 'Status'],
+        [
+          'DLR-0001',
+          'Apex Hardware',
+          'apex@dealer.example.com',
+          '14 MG Road, Bengaluru',
+          'South',
+          'Archived',
+        ],
+      ]);
+
+      try {
+        await service.bulkUpsertFromBuffer(brandA, badStatusBuf);
+        fail('Expected invalid dealer Status rejection');
+      } catch (err) {
+        const errors = expectBulkErrors(err);
+        expect(errors).toEqual([
+          expect.objectContaining({
+            rowNumber: 2,
+            column: 'Status',
+            value: 'Archived',
+          }),
+        ]);
+      }
+      expect(rpcSpy).not.toHaveBeenCalled();
+
+      // 5. Valid Status ("Inactive" + blank defaulting to true) passes status to atomic RPC
+      const goodStatusBuf = makeWorkbookBuffer([
+        ['Code', 'Name', 'Email', 'Address', 'Region', 'Status'],
+        [
+          'DLR-0001',
+          'Apex Hardware',
+          'apex@dealer.example.com',
+          '14 MG Road, Bengaluru',
+          'South',
+          'Inactive',
+        ],
+        [
+          '',
+          'New Active Dealer',
+          'new@dealer.example.com',
+          '99 Residency Rd, Bengaluru',
+          'South',
+          '',
+        ],
+      ]);
+
+      await service.bulkUpsertFromBuffer(brandA, goodStatusBuf);
+      expect(rpcSpy).toHaveBeenCalledWith('bulk_atomic_upsert_dealers', {
+        p_brand_id: brandA,
+        p_rows: [
+          expect.objectContaining({ code: 'DLR-0001', status: false }),
+          expect.objectContaining({ name: 'New Active Dealer', status: true }),
+        ],
+      });
+    });
+
+    it('supports Transporters status filter, PATCH status toggle, Status Excel dropdowns, and atomic invalid-Status rejection', async () => {
+      const eqCalls: Array<[string, unknown]> = [];
+      const existingCarrierId = '55555555-5555-4555-8555-555555555555';
+
+      const listQuery: Record<string, jest.Mock> = {
+        eq: jest.fn((col: string, val: unknown): Record<string, jest.Mock> => {
+          eqCalls.push([col, val]);
+          return listQuery;
+        }),
+        contains: jest.fn((): Record<string, jest.Mock> => listQuery),
+        order: jest.fn((): Record<string, jest.Mock> => listQuery),
+        maybeSingle: jest.fn().mockResolvedValue({
+          data: {
+            id: existingCarrierId,
+            brand_id: brandA,
+            code: 'TRN-0001',
+            name: 'Blue Dart',
+            region_ids: [regionNorthId],
+            email: 'ops@bluedart.example.com',
+            phone: null,
+            requirements: {},
+            status: true,
+            legacy_mongo_id: null,
+            created_at: '2026-01-04T00:00:00Z',
+            updated_at: '2026-01-04T00:00:00Z',
+          },
+          error: null,
+        }),
+        returns: jest.fn().mockResolvedValue({
+          data: [
+            {
+              id: existingCarrierId,
+              brand_id: brandA,
+              code: 'TRN-0001',
+              name: 'Blue Dart',
+              region_ids: [regionNorthId],
+              email: 'ops@bluedart.example.com',
+              phone: null,
+              requirements: {},
+              status: false,
+              legacy_mongo_id: null,
+              created_at: '2026-01-04T00:00:00Z',
+              updated_at: '2026-01-04T00:00:00Z',
+            },
+          ],
+          error: null,
+        }),
+      };
+
+      const updateSpy = jest.fn((payload: Record<string, unknown>) => ({
+        eq: () => ({
+          eq: () => ({
+            select: () => ({
+              single: jest.fn().mockResolvedValue({
+                data: {
+                  id: existingCarrierId,
+                  brand_id: brandA,
+                  code: 'TRN-0001',
+                  name: 'Blue Dart',
+                  region_ids: [regionNorthId],
+                  email: 'ops@bluedart.example.com',
+                  phone: null,
+                  requirements: {},
+                  status: Boolean(payload['status']),
+                  legacy_mongo_id: null,
+                  created_at: '2026-01-04T00:00:00Z',
+                  updated_at: '2026-01-04T00:00:00Z',
+                },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }));
+
+      const rpcSpy = jest.fn().mockImplementation(async (fnName: string) => {
+        if (fnName === 'provision_transporter_account') {
+          return { data: { user_id: 'u-tr' }, error: null };
+        }
+        return {
+          data: { insertedCount: 0, updatedCount: 1, totalProcessed: 1 },
+          error: null,
+        };
+      });
+
+      const mockSupabase = {
+        rpc: rpcSpy,
+        from: jest.fn(() => ({
+          select: () => listQuery,
+          update: updateSpy,
+        })),
+      } as unknown as SupabaseClient;
+
+      const mockMetadata = {
+        getActiveItemsByKey: jest.fn().mockResolvedValue([
+          { id: regionNorthId, metaValue: 'North', normalizedValue: 'north' },
+        ]),
+        getItemsByIds: jest.fn().mockResolvedValue(
+          new Map([[regionNorthId, { id: regionNorthId, metaValue: 'North' }]]),
+        ),
+      } as unknown as MetadataService;
+
+      const service = new TransportersService(
+        { getClient: () => mockSupabase } as unknown as RequestSupabaseService,
+        mockMetadata,
+      );
+
+      // 1. Filter by ACTIVE
+      await service.list(brandA, undefined, undefined, 'ACTIVE');
+      expect(eqCalls).toContainEqual(['status', true]);
+
+      // 2. Toggle status via update()
+      const updated = await service.update(brandA, existingCarrierId, {
+        status: false,
+      });
+      expect(updateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ status: false }),
+      );
+      expect(updated.status).toBe(false);
+
+      // 3. Template & Dump include Status column + hidden _Lookups dropdown
+      const tplBuf = await service.generateTemplateWorkbook(brandA);
+      const tplWb = new ExcelJS.Workbook();
+      await tplWb.xlsx.load(tplBuf as unknown as ExcelJS.Buffer);
+      const tplSheet = tplWb.getWorksheet('Transporters')!;
+      expect((tplSheet.getRow(1).values as string[]).slice(1)).toEqual([
+        ...TRANSPORTER_TEMPLATE_HEADERS,
+      ]);
+      expect(tplSheet.getCell('G2').dataValidation?.formulae).toEqual([
+        "'_Lookups'!$A$1:$A$2",
+      ]);
+
+      const dumpBuf = await service.generateDumpWorkbook(brandA);
+      const dumpWb = new ExcelJS.Workbook();
+      await dumpWb.xlsx.load(dumpBuf as unknown as ExcelJS.Buffer);
+      const dumpSheet = dumpWb.getWorksheet('Transporters')!;
+      expect((dumpSheet.getRow(1).values as string[]).slice(1)).toEqual([
+        ...TRANSPORTER_DUMP_HEADERS,
+      ]);
+      expect(dumpSheet.getCell('H2').value).toBe('Inactive');
+
+      // 4. Invalid Status ("Paused") rejects entire Transporters bulk upload atomically
+      rpcSpy.mockClear();
+      const badBuf = makeWorkbookBuffer([
+        ['Code', 'Name', 'Email', 'Regions', 'Status'],
+        ['TRN-0001', 'Blue Dart', 'ops@bluedart.example.com', 'North', 'Paused'],
+      ]);
+
+      try {
+        await service.bulkUpsertFromBuffer(brandA, badBuf);
+        fail('Expected invalid transporter Status rejection');
+      } catch (err) {
+        const errors = expectBulkErrors(err);
+        expect(errors).toEqual([
+          expect.objectContaining({
+            rowNumber: 2,
+            column: 'Status',
+            value: 'Paused',
+          }),
+        ]);
+      }
+      expect(rpcSpy).not.toHaveBeenCalled();
+
+      // 5. Valid Status ("Inactive") passes status: false to bulk_atomic_upsert_transporters
+      const goodBuf = makeWorkbookBuffer([
+        ['Code', 'Name', 'Email', 'Regions', 'Status'],
+        ['TRN-0001', 'Blue Dart', 'ops@bluedart.example.com', 'North', 'Inactive'],
+      ]);
+      await service.bulkUpsertFromBuffer(brandA, goodBuf);
+      expect(rpcSpy).toHaveBeenCalledWith('bulk_atomic_upsert_transporters', {
+        p_brand_id: brandA,
+        p_rows: [
+          expect.objectContaining({
+            code: 'TRN-0001',
+            status: false,
           }),
         ],
       });

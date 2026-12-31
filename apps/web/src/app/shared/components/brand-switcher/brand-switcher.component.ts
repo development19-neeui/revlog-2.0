@@ -10,10 +10,12 @@ import type { BrandGovernanceRecord } from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { SuperAdminApiService } from '../../../core/services/super-admin-api.service';
+import { SkeletonComponent } from '../skeleton/skeleton.component';
 
 @Component({
   selector: 'app-brand-switcher',
   standalone: true,
+  imports: [SkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (authService.isSuperAdmin()) {
@@ -30,20 +32,26 @@ import { SuperAdminApiService } from '../../../core/services/super-admin-api.ser
         >
           Inspect:
         </label>
-        <select
-          id="super-admin-brand-switcher"
-          aria-label="Super Admin Read-Only Brand Switcher"
-          [value]="authService.selectedBrandOverrideId() ?? ''"
-          (change)="onSelectBrand($event)"
-          class="min-h-touch rounded-full border border-border bg-elevated px-4 py-2 text-label-sm font-semibold text-primary transition duration-state hover:border-border-strong focus:border-accent focus:outline-none"
-        >
-          <option value="">Global Governance (All Brands)</option>
-          @for (brand of brands(); track brand.id) {
-            <option [value]="brand.id">
-              {{ brand.name }} ({{ brand.status }}) — Read-Only
-            </option>
-          }
-        </select>
+        @if (loadingBrands()) {
+          <div class="w-56">
+            <app-skeleton variant="select" />
+          </div>
+        } @else {
+          <select
+            id="super-admin-brand-switcher"
+            aria-label="Super Admin Read-Only Brand Switcher"
+            [value]="authService.selectedBrandOverrideId() ?? ''"
+            (change)="onSelectBrand($event)"
+            class="min-h-touch rounded-full border border-border bg-elevated px-4 py-2 text-label-sm font-semibold text-primary transition duration-state hover:border-border-strong focus:border-accent focus:outline-none"
+          >
+            <option value="">Global Governance (All Brands)</option>
+            @for (brand of brands(); track brand.id) {
+              <option [value]="brand.id">
+                {{ brand.name }} ({{ brand.status }}) — Read-Only
+              </option>
+            }
+          </select>
+        }
       </div>
     }
   `,
@@ -54,6 +62,7 @@ export class BrandSwitcherComponent implements OnInit {
   private readonly router = inject(Router);
 
   readonly brands = signal<BrandGovernanceRecord[]>([]);
+  readonly loadingBrands = signal<boolean>(false);
 
   ngOnInit(): void {
     if (this.authService.isSuperAdmin()) {
@@ -85,11 +94,14 @@ export class BrandSwitcherComponent implements OnInit {
   }
 
   private async loadBrands(): Promise<void> {
+    this.loadingBrands.set(true);
     try {
       const list = await firstValueFrom(this.superAdminApi.listBrands());
       this.brands.set(list);
     } catch {
       // Non-blocking header dropdown fetch
+    } finally {
+      this.loadingBrands.set(false);
     }
   }
 }

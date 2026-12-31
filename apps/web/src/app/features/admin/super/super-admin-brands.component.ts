@@ -13,6 +13,7 @@ import type { BrandGovernanceRecord, BrandStatus } from '@revlog/shared-types';
 import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { SuperAdminApiService } from '../../../core/services/super-admin-api.service';
+import { SkeletonComponent } from '../../../shared/components/skeleton/skeleton.component';
 import {
   resolveBrandStatusBadgeClass,
   resolveBrandStatusDotClass,
@@ -23,7 +24,7 @@ type FilterTab = 'ALL' | BrandStatus;
 @Component({
   selector: 'app-super-admin-brands',
   standalone: true,
-  imports: [DatePipe, FormsModule],
+  imports: [DatePipe, FormsModule, SkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
@@ -45,7 +46,7 @@ type FilterTab = 'ALL' | BrandStatus;
           <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
             refresh
           </span>
-          <span>{{ loading() ? 'Refreshing...' : 'Refresh List' }}</span>
+          <span>Refresh List</span>
         </button>
       </div>
 
@@ -180,7 +181,10 @@ type FilterTab = 'ALL' | BrandStatus;
       }
 
       <div class="rl-table-wrap">
-        <table class="min-w-full divide-y divide-border">
+        @if (loading()) {
+          <app-skeleton variant="table" [rows]="5" [columns]="5" />
+        } @else {
+          <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
               <th class="rl-th">Brand Workspace</th>
@@ -304,16 +308,13 @@ type FilterTab = 'ALL' | BrandStatus;
             } @empty {
               <tr>
                 <td colspan="5" class="px-4 py-12 text-center text-body-md text-muted">
-                  {{
-                    loading()
-                      ? 'Loading brands...'
-                      : 'No brands match the selected status or search filter.'
-                  }}
+                  No brands match the selected status or search filter.
                 </td>
               </tr>
             }
           </tbody>
         </table>
+        }
       </div>
 
       @if (pendingAction(); as action) {

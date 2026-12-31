@@ -113,3 +113,39 @@
   --shadow-modal: 0 24px 48px rgba(0, 0, 0, 0.56);
   --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 20 20' fill='none' stroke='%23c4c7c7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
 }
+
+/* Step 4B — Theme-Aware Gradient Shimmer Skeleton Tokens & Animation */
+:root,
+[data-theme='light'],
+[data-theme='dark'] {
+  --skeleton-shimmer-bg: linear-gradient(
+    90deg,
+    var(--color-bg-elevated) 0%,
+    var(--color-border) 50%,
+    var(--color-bg-elevated) 100%
+  );
+}
+
+@keyframes rl-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.rl-skeleton-shimmer {
+  background-color: var(--color-bg-elevated);
+  background-image: var(--skeleton-shimmer-bg);
+  background-size: 200% 100%;
+  animation: rl-skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rl-skeleton-shimmer {
+    animation: none;
+    background-image: none;
+    background-color: var(--color-bg-elevated);
+  }
+}

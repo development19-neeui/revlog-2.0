@@ -6,9 +6,11 @@ import type {
   BulkImportResultDto,
   CustomMetadataRecord,
   DealerRecord,
+  MasterStatusFilter,
   MetadataGroupSettingDto,
   MetadataKey,
   PaginatedResult,
+  ProductFilterQueryDto,
   ProductRecord,
   TransporterRecord,
 } from '@revlog/shared-types';
@@ -57,6 +59,7 @@ export interface DealerMutationPayload {
   phone?: string | null;
   address: string;
   regionId: string;
+  status?: boolean;
 }
 
 export interface TransporterMutationPayload {
@@ -66,6 +69,7 @@ export interface TransporterMutationPayload {
   email: string;
   phone?: string | null;
   requirements?: Record<string, unknown>;
+  status?: boolean;
 }
 
 export function extractBulkImportErrors(err: unknown): BulkImportErrorDto[] {
@@ -182,12 +186,26 @@ export class MasterDataApiService {
     page = 1,
     limit = 25,
     onlyActive?: boolean,
+    filters?: ProductFilterQueryDto,
   ): Observable<PaginatedResult<ProductRecord>> {
     return this.api.get<PaginatedResult<ProductRecord>>('/admin/products', {
       search: search?.trim() || undefined,
       page,
       limit,
       onlyActive,
+      productTypeId: filters?.productTypeId?.trim() || undefined,
+      productGroupId: filters?.productGroupId?.trim() || undefined,
+      productCategoryId: filters?.productCategoryId?.trim() || undefined,
+      minPrice:
+        filters?.minPrice !== undefined && Number.isFinite(filters.minPrice)
+          ? filters.minPrice
+          : undefined,
+      maxPrice:
+        filters?.maxPrice !== undefined && Number.isFinite(filters.maxPrice)
+          ? filters.maxPrice
+          : undefined,
+      status:
+        filters?.status && filters.status !== 'ALL' ? filters.status : undefined,
     });
   }
 
@@ -213,10 +231,15 @@ export class MasterDataApiService {
   }
 
   // Dealers
-  listDealers(search?: string, regionId?: string): Observable<DealerRecord[]> {
+  listDealers(
+    search?: string,
+    regionId?: string,
+    status?: MasterStatusFilter,
+  ): Observable<DealerRecord[]> {
     return this.api.get<DealerRecord[]>('/admin/dealers', {
       search: search?.trim() || undefined,
       regionId: regionId?.trim() || undefined,
+      status: status && status !== 'ALL' ? status : undefined,
     });
   }
 
@@ -245,10 +268,12 @@ export class MasterDataApiService {
   listTransporters(
     search?: string,
     regionId?: string,
+    status?: MasterStatusFilter,
   ): Observable<TransporterRecord[]> {
     return this.api.get<TransporterRecord[]>('/admin/transporters', {
       search: search?.trim() || undefined,
       regionId: regionId?.trim() || undefined,
+      status: status && status !== 'ALL' ? status : undefined,
     });
   }
 

@@ -167,7 +167,8 @@ CREATE TABLE dealers (
   email TEXT, -- Brand-scoped unique (brand_id, lower(email))
   phone TEXT, -- Brand-scoped unique (brand_id, btrim(phone))
   address TEXT NOT NULL,
-  region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT
+  region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
+  status BOOLEAN NOT NULL DEFAULT true -- Step 4B: false hides dealer from new Step 5 returns while preserving historical tickets
 );
 
 CREATE TABLE transporters (
@@ -179,7 +180,8 @@ CREATE TABLE transporters (
   region_ids UUID[] NOT NULL DEFAULT '{}', -- GIN indexed UUIDs referencing custom_metadata(id)
   email TEXT NOT NULL, -- Brand-scoped unique (brand_id, lower(email)); shared across brands allowed
   phone TEXT, -- Brand-scoped unique (brand_id, btrim(phone))
-  requirements JSONB NOT NULL DEFAULT '{}'::jsonb
+  requirements JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status BOOLEAN NOT NULL DEFAULT true -- Step 4B: false excludes transporter from new Step 7 assignments while allowing in-flight pickup completion
 );
 
 CREATE TABLE doa_rules (
