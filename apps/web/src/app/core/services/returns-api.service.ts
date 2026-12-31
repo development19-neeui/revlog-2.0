@@ -4,6 +4,8 @@ import {
   ALLOWED_ATTACHMENT_MIME_TYPES,
   MAX_ATTACHMENT_SIZE_BYTES,
   REVLOG_ATTACHMENTS_BUCKET,
+  TRACKER_DEALER_SEARCH_LIMIT,
+  TRACKER_PRODUCT_SEARCH_LIMIT,
   type AllowedAttachmentMimeType,
   type ApiSuccessEnvelope,
   type BulkItemValidationResultDto,
@@ -14,6 +16,8 @@ import {
   type SignedUploadUrlResponseDto,
   type TicketAttachmentDto,
   type TrackerCreateOptionsDto,
+  type TrackerDealerOptionDto,
+  type TrackerProductOptionDto,
 } from '@revlog/shared-types';
 import imageCompression from 'browser-image-compression';
 import { firstValueFrom, Observable } from 'rxjs';
@@ -62,6 +66,26 @@ export class ReturnsApiService {
 
   getCreateOptions(): Observable<TrackerCreateOptionsDto> {
     return this.api.get<TrackerCreateOptionsDto>('/tracker/create-options');
+  }
+
+  searchDealers(
+    query = '',
+    limit = TRACKER_DEALER_SEARCH_LIMIT,
+  ): Observable<TrackerDealerOptionDto[]> {
+    return this.api.get<TrackerDealerOptionDto[]>('/tracker/dealers/search', {
+      q: query.trim() || undefined,
+      limit,
+    });
+  }
+
+  searchProducts(
+    query: string,
+    limit = TRACKER_PRODUCT_SEARCH_LIMIT,
+  ): Observable<TrackerProductOptionDto[]> {
+    return this.api.get<TrackerProductOptionDto[]>('/tracker/products/search', {
+      q: query.trim(),
+      limit,
+    });
   }
 
   async downloadBulkItemsTemplate(): Promise<void> {

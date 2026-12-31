@@ -270,6 +270,11 @@ CREATE TABLE return_tickets (
 --   (brand_id, current_stage, last_activity_at DESC)
 --   (brand_id, assigned_user_id, current_stage)
 --   (brand_id, dealer_id)
+-- High-scale Tracker lookup APIs & indexes (100K+ rows safe):
+--   * `GET /api/v1/tracker/create-options`: metadata-only (`groupAliases`, `returnTypes`, `returnReasons`, `returnSubReasons`, `purchaseDurations`, `returnValueSlabs`).
+--   * `GET /api/v1/tracker/dealers/search?q=&limit=10`: initial 10 active dealers + 800ms debounced `pg_trgm` search.
+--   * `GET /api/v1/tracker/products/search?q=&limit=5`: on-demand 800ms debounced `pg_trgm` search returning top 5 active products.
+--   * `POST /api/v1/tracker/returns/bulk-items/validate`: batched `lookup_brand_products_by_codes` against `uq_products_brand_code` (zero full-catalog memory loads).
 
 CREATE TABLE return_line_items (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

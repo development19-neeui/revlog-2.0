@@ -304,6 +304,7 @@ function buildStep5MockSupabase(options?: {
     const containsFilters: Array<[string, unknown[]]> = [];
     const ilikeFilters: Array<[string, string]> = [];
     let orClause: string | null = null;
+    let rowLimit: number | null = null;
     let isCountHead = false;
     let pendingInsert: unknown = null;
     let pendingUpdate: Record<string, unknown> | null = null;
@@ -384,7 +385,16 @@ function buildStep5MockSupabase(options?: {
         if (orClause) {
           const parts = orClause.split(',');
           const anyMatched = parts.some((expr) => {
-            const [col, op, target] = expr.trim().split('.');
+            const trimmedExpr = expr.trim();
+            const firstDot = trimmedExpr.indexOf('.');
+            const secondDot =
+              firstDot >= 0 ? trimmedExpr.indexOf('.', firstDot + 1) : -1;
+            if (firstDot < 0 || secondDot < 0) {
+              return false;
+            }
+            const col = trimmedExpr.slice(0, firstDot);
+            const op = trimmedExpr.slice(firstDot + 1, secondDot);
+            const target = trimmedExpr.slice(secondDot + 1);
             if (op === 'eq') {
               return row[col] === target;
             }
@@ -392,6 +402,23 @@ function buildStep5MockSupabase(options?: {
               const cleanUuid = target.replace(/[{}]/g, '');
               const arr = row[col];
               return Array.isArray(arr) && arr.includes(cleanUuid);
+            }
+            if (op === 'ilike') {
+              const cellLower = String(row[col] ?? '').toLowerCase();
+              const targetLower = target.toLowerCase();
+              const startsWildcard = targetLower.startsWith('%');
+              const endsWildcard = targetLower.endsWith('%');
+              const core = targetLower.replace(/^%+/, '').replace(/%+$/, '');
+              if (startsWildcard && endsWildcard) {
+                return cellLower.includes(core);
+              }
+              if (startsWildcard) {
+                return cellLower.endsWith(core);
+              }
+              if (endsWildcard) {
+                return cellLower.startsWith(core);
+              }
+              return cellLower === core;
             }
             return false;
           });
@@ -448,7 +475,8 @@ function buildStep5MockSupabase(options?: {
       if (isCountHead) {
         return { data: null, count: matched.length, error: null };
       }
-      return { data: matched, error: null };
+      const sliced = rowLimit !== null ? matched.slice(0, rowLimit) : matched;
+      return { data: sliced, error: null };
     };
 
     const builder: Record<string, unknown> = {
@@ -483,7 +511,10 @@ function buildStep5MockSupabase(options?: {
         return builder;
       },
       order: () => builder,
-      limit: () => builder,
+      limit: (n: number) => {
+        rowLimit = n;
+        return builder;
+      },
       insert: (payload: unknown) => {
         pendingInsert = payload;
         return builder;
@@ -652,17 +683,17 @@ describe('Step 5 — Return Creation, Atomic Return Codes, Bulk Validation, Stor
     });
   });
 
-  describe('Tracker Create-Options Lookup', () => {
-    it('returns only active dealers, active products, group aliases, and sorted RETURN_VALUE slabs', async () => {
+  describe('Tracker Create-Options (Metadata-Only) & On-Demand Live Search', () => {
+    it('returns lightweight metadata only in getCreateOptions (zero dealers/products payload)', async () => {
       const { returnsService } = buildServices();
       const opts = await returnsService.getCreateOptions(BRAND_ID);
 
-      expect(opts.dealers).toHaveLength(1);
-      expect(opts.dealers[0].code).toBe('DLR-0001');
-      expect(opts.dealers[0].regionLabel).toBe('West 1');
-
-      expect(opts.products).toHaveLength(2);
-      expect(opts.products.map((p) => p.code)).not.toContain('SPT-OLD-99');
+      expect('dealers' in (opts as unknown as Record<string, unknown>)).toBe(
+        false,
+      );
+      expect('products' in (opts as unknown as Record<string, unknown>)).toBe(
+        false,
+      );
 
       const regionAlias = opts.groupAliases.find((g) => g.metaKey === 'REGION');
       expect(regionAlias?.aliasLabel).toBe('Belt');
@@ -671,6 +702,65 @@ describe('Step 5 — Return Creation, Atomic Return Codes, Bulk Validation, Stor
         'Up to 50K',
         '50K - 2L',
       ]);
+    });
+
+    it('searches active dealers on demand (initial top 10 when empty, filtered & capped when queried, excluding inactive)', async () => {
+      const { returnsService } = buildServices();
+
+      const initialDealers = await returnsService.searchActiveDealers(
+        BRAND_ID,
+        '',
+        10,
+      );
+      expect(initialDealers).toHaveLength(1);
+      expect(initialDealers[0].code).toBe('DLR-0001');
+      expect(initialDealers[0].regionLabel).toBe('West 1');
+
+      const matchedByQuery = await returnsService.searchActiveDealers(
+        BRAND_ID,
+        'Apex',
+        5,
+      );
+      expect(matchedByQuery).toHaveLength(1);
+      expect(matchedByQuery[0].name).toBe('Apex Hardware Mart');
+
+      const inactiveSearch = await returnsService.searchActiveDealers(
+        BRAND_ID,
+        'DLR-0002',
+        10,
+      );
+      expect(inactiveSearch).toEqual([]);
+    });
+
+    it('searches active products on demand (empty array when query is blank, ranked top N active matches on query)', async () => {
+      const { returnsService } = buildServices();
+
+      expect(await returnsService.searchActiveProducts(BRAND_ID, '   ', 5)).toEqual(
+        [],
+      );
+
+      const allSpt = await returnsService.searchActiveProducts(
+        BRAND_ID,
+        'SPT',
+        5,
+      );
+      expect(allSpt).toHaveLength(2);
+      expect(allSpt.map((p) => p.code)).not.toContain('SPT-OLD-99');
+
+      const cappedToOne = await returnsService.searchActiveProducts(
+        BRAND_ID,
+        'SPT',
+        1,
+      );
+      expect(cappedToOne).toHaveLength(1);
+
+      const drillMatch = await returnsService.searchActiveProducts(
+        BRAND_ID,
+        'spt-drl-10',
+        5,
+      );
+      expect(drillMatch).toHaveLength(1);
+      expect(drillMatch[0].productCategoryLabel).toBe('Cordless Drills');
     });
   });
 
@@ -885,6 +975,14 @@ describe('Step 5 — Return Creation, Atomic Return Codes, Bulk Validation, Stor
       const templateBuffer =
         await returnsService.generateBulkItemsTemplateWorkbook(BRAND_ID);
       expect(templateBuffer.byteLength).toBeGreaterThan(100);
+
+      const parsedTemplate = new ExcelJS.Workbook();
+      await parsedTemplate.xlsx.load(
+        templateBuffer as unknown as ExcelJS.Buffer,
+      );
+      expect(parsedTemplate.getWorksheet('Return Line Items')).toBeDefined();
+      expect(parsedTemplate.getWorksheet('Instructions')).toBeDefined();
+      expect(parsedTemplate.getWorksheet('_Lookups')).toBeUndefined();
 
       // 1 valid row + 1 row with inactive product + 1 row with bad qty sum + missing date => 0 items returned!
       const badBuffer = await createBulkItemsBuffer([
@@ -1177,7 +1275,7 @@ describe('Step 5 — Return Creation, Atomic Return Codes, Bulk Validation, Stor
         {} as StorageService,
       );
 
-      // GENERAL-only allowed on GET /tracker/create-options, blocked on POST /tracker/returns & POST /tracker/storage/signed-upload-url
+      // GENERAL-only allowed on GET /tracker/create-options, /tracker/dealers/search & /tracker/products/search; blocked on POST
       expect(
         rolesGuard.canActivate(
           makeHttpContext(
@@ -1186,6 +1284,30 @@ describe('Step 5 — Return Creation, Atomic Return Codes, Bulk Validation, Stor
             '/api/v1/tracker/create-options',
             dummyController,
             'getCreateOptions',
+          ),
+        ),
+      ).toBe(true);
+
+      expect(
+        rolesGuard.canActivate(
+          makeHttpContext(
+            generalUserAuth,
+            'GET',
+            '/api/v1/tracker/dealers/search',
+            dummyController,
+            'searchDealers',
+          ),
+        ),
+      ).toBe(true);
+
+      expect(
+        rolesGuard.canActivate(
+          makeHttpContext(
+            generalUserAuth,
+            'GET',
+            '/api/v1/tracker/products/search',
+            dummyController,
+            'searchProducts',
           ),
         ),
       ).toBe(true);

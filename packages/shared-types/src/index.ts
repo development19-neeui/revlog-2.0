@@ -643,6 +643,11 @@ export const MAX_ATTACHMENT_SIZE_BYTES = 5_242_880; // 5 MB
 export const MAX_ATTACHMENTS_PER_STAGE = 5;
 export const REVLOG_ATTACHMENTS_BUCKET = 'revlog-attachments';
 
+export const TRACKER_SEARCH_DEBOUNCE_MS = 800;
+export const TRACKER_SEARCH_MIN_CHARS = 2;
+export const TRACKER_DEALER_SEARCH_LIMIT = 10;
+export const TRACKER_PRODUCT_SEARCH_LIMIT = 5;
+
 export interface TrackerDealerOptionDto {
   id: string;
   code: string;
@@ -673,9 +678,11 @@ export interface TrackerReturnValueSlabOptionDto {
   maxValue: number | null;
 }
 
+/**
+ * Lightweight metadata-only bootstrap payload for `/api/v1/tracker/create-options`.
+ * Dealers and Products are fetched on-demand via `/tracker/dealers/search` and `/tracker/products/search`.
+ */
 export interface TrackerCreateOptionsDto {
-  dealers: TrackerDealerOptionDto[];
-  products: TrackerProductOptionDto[];
   groupAliases: MetadataGroupSettingDto[];
   returnTypes: CustomMetadataRecord[];
   returnReasons: CustomMetadataRecord[];

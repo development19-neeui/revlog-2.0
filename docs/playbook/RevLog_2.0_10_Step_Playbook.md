@@ -1013,13 +1013,17 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 
 ``- **Tracker Lookup Endpoints (`GET /api/v1/tracker/create-options` or scoped active endpoints):**``
 
-  ``- Return only **active** Dealers (`status = true`, with resolved `region_id` & region name), **active** Products (`status = true`, with `id`, `code`, `name`, `price`, category/type/group labels), active Metadata groups + **Group Aliases** (including `RETURN_VALUE` slabs with `min_value`/`max_value` for live UI slab preview).``
+  ``- `GET /api/v1/tracker/create-options`: Return **only** lightweight active Metadata groups + **Group Aliases** (including `RETURN_VALUE` slabs with `min_value`/`max_value` for live UI slab preview) — never dump `dealers` or `products` (which grow to lakhs of rows).``
+
+  ``- `GET /api/v1/tracker/dealers/search?q=<query>&limit=10`: On-demand active Dealer search (`status = true`, returning initial 10 active dealers when `q` is empty, or top 10 ranked matches with resolved `regionLabel` as the user types with `800ms` debounce).``
+
+  ``- `GET /api/v1/tracker/products/search?q=<query>&limit=5`: On-demand active Product search (`status = true`, returning top 5 ranked matches by Code/Name with `800ms` debounce once `>= 2` chars are typed, or immediately on `Enter`).``
 
 `- **Bulk Items Excel Template & Atomic Validation:**`
 
-  ``- `GET /api/v1/tracker/returns/bulk-items/template`: Generate `.xlsx` via `exceljs` with columns: `Invoice Number`, `Invoice Date (YYYY-MM-DD)`, `Product Code`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty` (plus a sample row/instructions sheet).``
+  ``- `GET /api/v1/tracker/returns/bulk-items/template`: Generate `.xlsx` via `exceljs` with columns: `Invoice Number`, `Invoice Date (YYYY-MM-DD)`, `Product Code`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty` (plain-text `Product Code` without hidden `_Lookups` dropdowns so catalog size is unbounded, plus an `Instructions` sheet).``
 
-  ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parse `.xlsx` and validate **every row atomically** (mandatory `Invoice Number`, valid mandatory `Invoice Date`, `Product Code` exists in brand's **active** products, positive integer `Total Return Quantity`, `OK + Scrap + Damaged === Total`). Return `{ valid: false, errors: BulkItemErrorDto[], items: [] }` if **any** row has an error, or `{ valid: true, errors: [], items: [...with product_id, product_name, unit_price, line_total] }` if 100% pass.``
+  ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parse `.xlsx` and validate **every row atomically** using batched DB lookups of only the unique uploaded `Product Code`s (mandatory `Invoice Number`, valid mandatory `Invoice Date`, `Product Code` exists in brand's **active** products, positive integer `Total Return Quantity`, `OK + Scrap + Damaged === Total`). Return `{ valid: false, errors: BulkItemErrorDto[], items: [] }` if **any** row has an error, or `{ valid: true, errors: [], items: [...with product_id, product_name, unit_price, line_total] }` if 100% pass.``
 
 ``- **Create Return Endpoint (`POST /api/v1/tracker/returns`):**``
 
@@ -1053,11 +1057,11 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 
 `- **5-Step Guided iPad Wizard** with a clean top progress stepper (desktop & iPad landscape/portrait friendly, sticky bottom Back/Next bar):`
 
-  ``1. **Step 1 — Select Dealer:** Searchable combobox (search by Code, Name, Company, City/Address) showing **active** dealers only (with `<app-skeleton variant="select">` while loading); selecting a dealer displays a crisp info card with its auto-pulled Region (labeled using the brand's custom `REGION` Group Alias) and pickup address.``
+  ``1. **Step 1 — Select Dealer:** Shows the initial 10 **active** dealers on open and filters via `800ms` debounced live API search (`>= 2` chars, or immediate on `Enter`, returning top 10 matches with stale-while-revalidate rendering so the list never flickers); selecting a dealer displays a crisp info card with its auto-pulled Region (labeled using the brand's custom `REGION` Group Alias), pickup address, and a `"Remove selected dealer"` button.``
 
   `2. **Step 2 — Invoices & Products:** Clean toggle between:`
 
-     ``- **Manual Entry:** Add multiple line items using a searchable **active** Product combobox (Code / Name, showing unit price), **mandatory** `Invoice Number` & `Invoice Date` inputs (with a quick "Use previous invoice #" helper for multi-product invoices), `Total Qty`, `OK Qty`, `Scrap Qty`, `Damaged Qty`, and instant inline validation blocking `OK + Scrap + Damaged !== Total` (`LP-07`). Show running live `Calculated Value` (`SUM(price * total_qty)`).``
+     ``- **Manual Entry:** Add multiple line items using a single `800ms` debounced floating combobox **active** Product search bar (`>= 2` chars, or immediate on `Enter`, returning the top 5 matching products to select from without shifting layout), **mandatory** `Invoice Number` & `Invoice Date` inputs (with quick invoice-reuse helpers), `Total Qty`, `OK Qty`, `Scrap Qty`, `Damaged Qty`, and instant inline validation blocking `OK + Scrap + Damaged !== Total` (`LP-07`). Render the **Return Line Items** list **grouped by Invoice** showing total invoices added and product count + subtotal under each invoice, alongside running live `Calculated Value` (`SUM(price * total_qty)`).``
 
      ``- **Bulk Excel Upload:** Download `.xlsx` Template button + file upload dropzone calling `/bulk-items/validate`; if any row fails, render a scrollable row-and-column red error table (0 items imported); if all pass, populate the line items list with full preview so user can inspect before clicking Next.``
 

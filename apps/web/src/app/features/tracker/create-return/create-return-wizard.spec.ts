@@ -5,9 +5,11 @@ import type {
   BulkItemValidationResultDto,
   ReturnTicketCreatedDto,
   TrackerCreateOptionsDto,
+  TrackerDealerOptionDto,
+  TrackerProductOptionDto,
 } from '@revlog/shared-types';
 import { of } from 'rxjs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService } from '../../../core/services/auth.service';
 import {
   ReturnsApiService,
@@ -17,46 +19,111 @@ import {
   calculateDraftItemsValue,
   CreateReturnWizardComponent,
   evaluateAttachmentSelectionLimit,
+  groupDraftItemsByInvoice,
   matchValueSlabPreview,
+  searchTopActiveProducts,
   validateDraftLineItemInput,
 } from './create-return-wizard.component';
 
+const MOCK_DEALERS: TrackerDealerOptionDto[] = [
+  {
+    id: '30000000-0000-4000-8000-000000000001',
+    code: 'DLR-0001',
+    name: 'Apex Hardware Mart',
+    companyName: 'Apex Industrial Pvt Ltd',
+    address: '42 MIDC Phase 2, Pune',
+    phone: '+91 98220 11111',
+    email: 'apex@dealer.in',
+    regionId: '10000000-0000-4000-8000-000000000001',
+    regionLabel: 'West 1',
+  },
+  {
+    id: '30000000-0000-4000-8000-000000000002',
+    code: 'DLR-0003',
+    name: 'Bharat Tools Syndicate',
+    companyName: 'Bharat Tools Co',
+    address: '18 Industrial Area, Mumbai',
+    phone: '+91 98220 22222',
+    email: 'bharat@dealer.in',
+    regionId: '10000000-0000-4000-8000-000000000001',
+    regionLabel: 'West 1',
+  },
+];
+
+const MOCK_PRODUCTS: TrackerProductOptionDto[] = [
+  {
+    id: '40000000-0000-4000-8000-000000000001',
+    code: 'SPT-DRL-10',
+    name: 'Impact Drill 10mm',
+    description: '650W heavy duty drill',
+    price: 2500,
+    productTypeLabel: 'Power Tools',
+    productGroupLabel: 'Drills',
+    productCategoryLabel: 'Cordless Drills',
+  },
+  {
+    id: '40000000-0000-4000-8000-000000000002',
+    code: 'SPT-GRN-04',
+    name: 'Angle Grinder 4-inch',
+    description: null,
+    price: 1500,
+    productTypeLabel: 'Power Tools',
+    productGroupLabel: 'Grinders',
+    productCategoryLabel: null,
+  },
+  {
+    id: '40000000-0000-4000-8000-000000000003',
+    code: 'SPT-DRL-13',
+    name: 'Hammer Drill 13mm',
+    description: null,
+    price: 3100,
+    productTypeLabel: 'Power Tools',
+    productGroupLabel: 'Drills',
+    productCategoryLabel: null,
+  },
+  {
+    id: '40000000-0000-4000-8000-000000000004',
+    code: 'SPT-DRL-16',
+    name: 'Rotary Drill 16mm',
+    description: null,
+    price: 3800,
+    productTypeLabel: 'Power Tools',
+    productGroupLabel: 'Drills',
+    productCategoryLabel: null,
+  },
+  {
+    id: '40000000-0000-4000-8000-000000000005',
+    code: 'SPT-DRL-20',
+    name: 'Core Drill 20mm',
+    description: null,
+    price: 4900,
+    productTypeLabel: 'Power Tools',
+    productGroupLabel: 'Drills',
+    productCategoryLabel: null,
+  },
+  {
+    id: '40000000-0000-4000-8000-000000000006',
+    code: 'SPT-DRL-24',
+    name: 'Industrial Drill 24mm',
+    description: null,
+    price: 6200,
+    productTypeLabel: 'Power Tools',
+    productGroupLabel: 'Drills',
+    productCategoryLabel: null,
+  },
+  {
+    id: '40000000-0000-4000-8000-000000000007',
+    code: 'SPT-DRL-32',
+    name: 'Magnetic Base Drill 32mm',
+    description: null,
+    price: 8900,
+    productTypeLabel: 'Power Tools',
+    productGroupLabel: 'Drills',
+    productCategoryLabel: null,
+  },
+];
+
 const MOCK_OPTIONS: TrackerCreateOptionsDto = {
-  dealers: [
-    {
-      id: '30000000-0000-4000-8000-000000000001',
-      code: 'DLR-0001',
-      name: 'Apex Hardware Mart',
-      companyName: 'Apex Industrial Pvt Ltd',
-      address: '42 MIDC Phase 2, Pune',
-      phone: '+91 98220 11111',
-      email: 'apex@dealer.in',
-      regionId: '10000000-0000-4000-8000-000000000001',
-      regionLabel: 'West 1',
-    },
-  ],
-  products: [
-    {
-      id: '40000000-0000-4000-8000-000000000001',
-      code: 'SPT-DRL-10',
-      name: 'Impact Drill 10mm',
-      description: '650W heavy duty drill',
-      price: 2500,
-      productTypeLabel: 'Power Tools',
-      productGroupLabel: 'Drills',
-      productCategoryLabel: 'Cordless Drills',
-    },
-    {
-      id: '40000000-0000-4000-8000-000000000002',
-      code: 'SPT-GRN-04',
-      name: 'Angle Grinder 4-inch',
-      description: null,
-      price: 1500,
-      productTypeLabel: 'Power Tools',
-      productGroupLabel: 'Grinders',
-      productCategoryLabel: null,
-    },
-  ],
   groupAliases: [
     {
       metaKey: 'REGION',
@@ -136,6 +203,8 @@ function createWizardTestBed(opts?: {
   component: CreateReturnWizardComponent;
   mockReturnsApi: {
     getCreateOptions: ReturnType<typeof vi.fn>;
+    searchDealers: ReturnType<typeof vi.fn>;
+    searchProducts: ReturnType<typeof vi.fn>;
     downloadBulkItemsTemplate: ReturnType<typeof vi.fn>;
     validateBulkItems: ReturnType<typeof vi.fn>;
     prepareLocalAttachment: ReturnType<typeof vi.fn>;
@@ -153,6 +222,30 @@ function createWizardTestBed(opts?: {
 
   const mockReturnsApi = {
     getCreateOptions: vi.fn().mockReturnValue(of(MOCK_OPTIONS)),
+    searchDealers: vi
+      .fn()
+      .mockImplementation((query = '', limit = 10) => {
+        const q = String(query ?? '').trim().toLowerCase();
+        const filtered = q
+          ? MOCK_DEALERS.filter(
+              (d) =>
+                d.code.toLowerCase().includes(q) ||
+                d.name.toLowerCase().includes(q) ||
+                (d.companyName ?? '').toLowerCase().includes(q) ||
+                d.address.toLowerCase().includes(q),
+            )
+          : MOCK_DEALERS;
+        return of(filtered.slice(0, limit));
+      }),
+    searchProducts: vi
+      .fn()
+      .mockImplementation((query: string, limit = 5) => {
+        const q = String(query ?? '').trim().toLowerCase();
+        if (!q) {
+          return of([]);
+        }
+        return of(searchTopActiveProducts(MOCK_PRODUCTS, q, limit));
+      }),
     downloadBulkItemsTemplate: vi.fn().mockResolvedValue(undefined),
     validateBulkItems: vi.fn().mockReturnValue(
       of(
@@ -183,7 +276,7 @@ function createWizardTestBed(opts?: {
             id: 'ticket-1',
             brandId: 'b-1',
             returnCode: 'SPT-SC-20261231-001',
-            dealerId: MOCK_OPTIONS.dealers[0].id,
+            dealerId: MOCK_DEALERS[0].id,
             dealerCode: 'DLR-0001',
             dealerName: 'Apex Hardware Mart',
             regionId: '10000000-0000-4000-8000-000000000001',
@@ -232,6 +325,10 @@ function createWizardTestBed(opts?: {
 describe('Step 5 — Angular iPad-First Return Creation Wizard', () => {
   beforeEach(() => {
     TestBed.resetTestingModule();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('enforces mandatory invoice fields and OK + Scrap + Damaged == Total (LP-07)', () => {
@@ -291,15 +388,15 @@ describe('Step 5 — Angular iPad-First Return Creation Wizard', () => {
     fixture.detectChanges();
 
     // Select dealer in Step 1 & advance to Step 2
-    component.selectDealer(MOCK_OPTIONS.dealers[0].id);
+    component.selectDealer(MOCK_DEALERS[0]);
     component.onNextStep();
     expect(component.currentStep()).toBe(2);
 
-    // Add 20 units * ₹2,500 = ₹50,000 -> matches '50K - 1L' slab
-    component.manualItemForm.setValue({
+    // Select product from search & add 20 units * ₹2,500 = ₹50,000 -> matches '50K - 1L' slab
+    component.selectProductFromSearch(MOCK_PRODUCTS[0]);
+    component.manualItemForm.patchValue({
       invoiceNumber: 'INV-500',
       invoiceDate: '2026-12-15',
-      productId: MOCK_OPTIONS.products[0].id,
       initTotalQty: 20,
       initOkQty: 15,
       initScrapQty: 3,
@@ -369,7 +466,7 @@ describe('Step 5 — Angular iPad-First Return Creation Wizard', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
-    component.selectDealer(MOCK_OPTIONS.dealers[0].id);
+    component.selectDealer(MOCK_DEALERS[0]);
     component.onNextStep();
     component.setItemInputMode('BULK');
     fixture.detectChanges();
@@ -460,13 +557,13 @@ describe('Step 5 — Angular iPad-First Return Creation Wizard', () => {
     fixture.detectChanges();
     await fixture.whenStable();
 
-    component.selectDealer(MOCK_OPTIONS.dealers[0].id);
+    component.selectDealer(MOCK_DEALERS[0]);
     component.onNextStep();
 
-    component.manualItemForm.setValue({
+    component.selectProductFromSearch(MOCK_PRODUCTS[0]);
+    component.manualItemForm.patchValue({
       invoiceNumber: 'INV-900',
       invoiceDate: '2026-12-20',
-      productId: MOCK_OPTIONS.products[0].id,
       initTotalQty: 20,
       initOkQty: 20,
       initScrapQty: 0,
@@ -495,5 +592,296 @@ describe('Step 5 — Angular iPad-First Return Creation Wizard', () => {
       '[data-testid="created-return-code"]',
     ) as HTMLElement | null;
     expect(codeBadge?.textContent?.trim()).toBe('SPT-SC-20261231-001');
+  });
+
+  it('loads metadata + initial 10 dealers on open, debounces Dealer & Product live searches by 800ms with session caching & zero-flicker combobox, shows "Remove selected dealer", and groups Return Line Items by Invoice', async () => {
+    vi.useFakeTimers();
+
+    // Pure helper checks for Top-5 ranking and Invoice grouping
+    const topMatches = searchTopActiveProducts(MOCK_PRODUCTS, 'drill', 5);
+    expect(topMatches).toHaveLength(5);
+
+    const grouped = groupDraftItemsByInvoice([
+      {
+        localId: '1',
+        productId: MOCK_PRODUCTS[0].id,
+        productCode: 'SPT-DRL-10',
+        productName: 'Impact Drill 10mm',
+        unitPrice: 2500,
+        invoiceNumber: 'inv-100',
+        invoiceDate: '2026-12-10',
+        initTotalQty: 2,
+        initOkQty: 2,
+        initScrapQty: 0,
+        initDamagedQty: 0,
+        lineTotal: 5000,
+      },
+      {
+        localId: '2',
+        productId: MOCK_PRODUCTS[1].id,
+        productCode: 'SPT-GRN-04',
+        productName: 'Angle Grinder 4-inch',
+        unitPrice: 1500,
+        invoiceNumber: 'INV-100',
+        invoiceDate: '2026-12-10',
+        initTotalQty: 3,
+        initOkQty: 3,
+        initScrapQty: 0,
+        initDamagedQty: 0,
+        lineTotal: 4500,
+      },
+      {
+        localId: '3',
+        productId: MOCK_PRODUCTS[2].id,
+        productCode: 'SPT-DRL-13',
+        productName: 'Hammer Drill 13mm',
+        unitPrice: 3100,
+        invoiceNumber: 'INV-200',
+        invoiceDate: '2026-12-12',
+        initTotalQty: 1,
+        initOkQty: 1,
+        initScrapQty: 0,
+        initDamagedQty: 0,
+        lineTotal: 3100,
+      },
+    ]);
+    expect(grouped).toHaveLength(2);
+    expect(grouped[0].productCount).toBe(2);
+    expect(grouped[0].totalQty).toBe(5);
+    expect(grouped[0].subtotalValue).toBe(9500);
+    expect(grouped[1].productCount).toBe(1);
+
+    const { fixture, component, mockReturnsApi } = createWizardTestBed();
+    fixture.detectChanges();
+    await Promise.resolve();
+    await Promise.resolve();
+    fixture.detectChanges();
+
+    // On open: metadata fetched once, initial 10 active dealers fetched once, products NOT fetched
+    expect(mockReturnsApi.getCreateOptions).toHaveBeenCalledTimes(1);
+    expect(mockReturnsApi.searchDealers).toHaveBeenCalledTimes(1);
+    expect(mockReturnsApi.searchDealers).toHaveBeenLastCalledWith('', 10);
+    expect(mockReturnsApi.searchProducts).not.toHaveBeenCalled();
+
+    const el = fixture.nativeElement as HTMLElement;
+
+    // 1. Step 1: 1-char dealer query does NOT call live API even after 1000ms
+    component.onDealerSearchInput('B');
+    fixture.detectChanges();
+    expect(
+      el.querySelector('[data-testid="dealer-search-min-chars-hint"]'),
+    ).not.toBeNull();
+    vi.advanceTimersByTime(1000);
+    expect(mockReturnsApi.searchDealers).toHaveBeenCalledTimes(1);
+
+    // >= 2 chars waits 800ms before calling live API (cancelling intermediate keystrokes)
+    component.onDealerSearchInput('Bh');
+    vi.advanceTimersByTime(450);
+    component.onDealerSearchInput('Bharat');
+    vi.advanceTimersByTime(799);
+    expect(mockReturnsApi.searchDealers).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(1);
+    fixture.detectChanges();
+    expect(mockReturnsApi.searchDealers).toHaveBeenCalledTimes(2);
+    expect(mockReturnsApi.searchDealers).toHaveBeenLastCalledWith('Bharat', 10);
+    expect(component.dealerOptions()).toHaveLength(1);
+    expect(component.dealerOptions()[0].code).toBe('DLR-0003');
+    // Listbox stays permanently mounted without collapsing
+    expect(el.querySelector('[data-testid="dealer-results-listbox"]')).not.toBeNull();
+
+    // Trailing whitespace ('Bharat ') is deduplicated — 0 extra API calls
+    component.onDealerSearchInput('Bharat  ');
+    vi.advanceTimersByTime(900);
+    expect(mockReturnsApi.searchDealers).toHaveBeenCalledTimes(2);
+
+    // Clearing search box restores initial active dealers from session cache without an extra network round-trip
+    component.clearDealerSearchQuery();
+    fixture.detectChanges();
+    expect(mockReturnsApi.searchDealers).toHaveBeenCalledTimes(2);
+    expect(component.dealerOptions()).toHaveLength(2);
+
+    // Select dealer -> verify "Remove selected dealer" button label & behavior
+    component.selectDealer(MOCK_DEALERS[0].id);
+    fixture.detectChanges();
+
+    const removeDealerBtn = el.querySelector<HTMLButtonElement>(
+      '[data-testid="remove-selected-dealer-btn"]',
+    );
+    expect(removeDealerBtn).not.toBeNull();
+    expect(removeDealerBtn?.textContent?.trim()).toBe('Remove selected dealer');
+    expect(el.textContent).not.toContain('Change Dealer');
+
+    removeDealerBtn?.click();
+    fixture.detectChanges();
+    expect(component.selectedDealer()).toBeNull();
+
+    // Re-select dealer and advance to Step 2
+    component.selectDealer(MOCK_DEALERS[0]);
+    component.onNextStep();
+    fixture.detectChanges();
+
+    // 2. Step 2: Single floating combobox search bar with 800ms debounce + Enter immediate search
+    expect(el.querySelector('#manualProductSelect')).toBeNull();
+    const searchInput = el.querySelector<HTMLInputElement>(
+      '[data-testid="product-search-input"]',
+    );
+    expect(searchInput).not.toBeNull();
+
+    // 1 character shows min-chars hint in header and does NOT hit API after 1000ms
+    component.onProductSearchInput('S');
+    fixture.detectChanges();
+    expect(
+      el.querySelector('[data-testid="product-search-min-chars-hint"]'),
+    ).not.toBeNull();
+    vi.advanceTimersByTime(1000);
+    expect(mockReturnsApi.searchProducts).not.toHaveBeenCalled();
+
+    // Typing 'SPT-DRL' debounces for 800ms before calling searchProducts('SPT-DRL', 5)
+    component.onProductSearchInput('SPT');
+    vi.advanceTimersByTime(400);
+    component.onProductSearchInput('SPT-DRL');
+    vi.advanceTimersByTime(799);
+    expect(mockReturnsApi.searchProducts).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    fixture.detectChanges();
+    expect(mockReturnsApi.searchProducts).toHaveBeenCalledTimes(1);
+    expect(mockReturnsApi.searchProducts).toHaveBeenLastCalledWith('SPT-DRL', 5);
+
+    const resultsBox = el.querySelector('[data-testid="product-search-results"]');
+    expect(resultsBox).not.toBeNull();
+    expect(resultsBox?.querySelectorAll('[role="option"]').length).toBe(5);
+
+    // Escape closes the floating dropdown cleanly; focusing input re-opens cached results
+    searchInput!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Escape',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(el.querySelector('[data-testid="product-search-results"]')).toBeNull();
+
+    component.onProductSearchFocus();
+    fixture.detectChanges();
+    expect(
+      el.querySelector('[data-testid="product-search-results"]'),
+    ).not.toBeNull();
+
+    // Select first matching product from top 5 results
+    const firstOption = el.querySelector<HTMLButtonElement>(
+      '[data-testid="product-search-option-SPT-DRL-10"]',
+    );
+    expect(firstOption).not.toBeNull();
+    firstOption?.click();
+    fixture.detectChanges();
+
+    expect(
+      el.querySelector('[data-testid="selected-manual-product-card"]')?.textContent,
+    ).toContain('Impact Drill 10mm');
+    expect(el.querySelector('[data-testid="product-search-results"]')).toBeNull();
+
+    // Add 1st product under INV-100
+    component.manualItemForm.patchValue({
+      invoiceNumber: 'INV-100',
+      invoiceDate: '2026-12-15',
+      initTotalQty: 2,
+      initOkQty: 2,
+      initScrapQty: 0,
+      initDamagedQty: 0,
+    });
+    component.onAddManualLineItem();
+    fixture.detectChanges();
+
+    // Pressing Enter initiates search immediately (0ms wait) without submitting the form,
+    // and ArrowDown + Enter selects the highlighted product via keyboard
+    component.onProductSearchInput('Angle Grinder');
+    const freshSearchInput = el.querySelector<HTMLInputElement>(
+      '[data-testid="product-search-input"]',
+    );
+    freshSearchInput!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+
+    expect(mockReturnsApi.searchProducts).toHaveBeenCalledTimes(2);
+    expect(mockReturnsApi.searchProducts).toHaveBeenLastCalledWith(
+      'Angle Grinder',
+      5,
+    );
+    expect(component.lineItems()).toHaveLength(1); // Enter did not submit form
+
+    freshSearchInput!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    freshSearchInput!.dispatchEvent(
+      new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    fixture.detectChanges();
+    expect(component.selectedManualProduct()?.code).toBe('SPT-GRN-04');
+
+    component.manualItemForm.patchValue({
+      invoiceNumber: 'INV-100',
+      invoiceDate: '2026-12-15',
+      initTotalQty: 3,
+      initOkQty: 3,
+      initScrapQty: 0,
+      initDamagedQty: 0,
+    });
+    component.onAddManualLineItem();
+
+    // Add 3rd product under INV-200
+    component.onProductSearchInput('SPT-DRL-13');
+    component.executeProductSearch();
+    component.selectProductFromSearch(component.productSearchResults()[0]);
+    component.manualItemForm.patchValue({
+      invoiceNumber: 'INV-200',
+      invoiceDate: '2026-12-18',
+      initTotalQty: 1,
+      initOkQty: 1,
+      initScrapQty: 0,
+      initDamagedQty: 0,
+    });
+    component.onAddManualLineItem();
+    fixture.detectChanges();
+
+    // 3. Verify invoice-grouped Return Line Items UI
+    expect(
+      el.querySelector('[data-testid="invoice-count-badge"]')?.textContent?.trim(),
+    ).toBe('2 Invoices');
+    expect(
+      el.querySelector('[data-testid="product-count-badge"]')?.textContent,
+    ).toContain('3 Products');
+
+    const groupCards = el.querySelectorAll('[data-testid="invoice-group-card"]');
+    expect(groupCards.length).toBe(2);
+    expect(
+      groupCards[0]?.querySelector('[data-testid="invoice-group-product-count"]')
+        ?.textContent?.trim(),
+    ).toBe('2 Products');
+    expect(
+      groupCards[0]?.querySelectorAll('[data-testid="draft-line-item-row"]').length,
+    ).toBe(2);
+    expect(
+      groupCards[1]?.querySelector('[data-testid="invoice-group-product-count"]')
+        ?.textContent?.trim(),
+    ).toBe('1 Product');
+    expect(
+      groupCards[1]?.querySelectorAll('[data-testid="draft-line-item-row"]').length,
+    ).toBe(1);
   });
 });

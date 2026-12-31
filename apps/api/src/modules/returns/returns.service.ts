@@ -4,19 +4,21 @@ import {
   ForbiddenException,
   Injectable,
 } from '@nestjs/common';
-import type {
-  BulkItemErrorDto,
-  BulkItemValidationResultDto,
-  CreateReturnTicketDto,
-  MetadataKey,
-  ReturnLineItemCreatedDto,
-  ReturnTicketCreatedDto,
-  ReturnTicketStage,
-  TrackerCreateOptionsDto,
-  TrackerDealerOptionDto,
-  TrackerProductOptionDto,
-  TrackerReturnValueSlabOptionDto,
-  ValidatedBulkLineItemDto,
+import {
+  TRACKER_DEALER_SEARCH_LIMIT,
+  TRACKER_PRODUCT_SEARCH_LIMIT,
+  type BulkItemErrorDto,
+  type BulkItemValidationResultDto,
+  type CreateReturnTicketDto,
+  type MetadataKey,
+  type ReturnLineItemCreatedDto,
+  type ReturnTicketCreatedDto,
+  type ReturnTicketStage,
+  type TrackerCreateOptionsDto,
+  type TrackerDealerOptionDto,
+  type TrackerProductOptionDto,
+  type TrackerReturnValueSlabOptionDto,
+  type ValidatedBulkLineItemDto,
 } from '@revlog/shared-types';
 import * as ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
@@ -311,6 +313,45 @@ function parseNonNegativeIntCell(raw: string, allowBlankZero: boolean): number |
   return parsed;
 }
 
+function sanitizePostgrestSearchTerm(raw?: string): string {
+  return (raw ?? '')
+    .trim()
+    .replace(/[%_,()*\\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreDealerSearchMatch(
+  row: Pick<ActiveDealerRow, 'code' | 'name' | 'company_name' | 'address'>,
+  queryLower: string,
+): number {
+  const code = row.code.toLowerCase();
+  const name = row.name.toLowerCase();
+  const company = (row.company_name ?? '').toLowerCase();
+  if (code === queryLower) return 0;
+  if (name === queryLower) return 1;
+  if (code.startsWith(queryLower)) return 2;
+  if (name.startsWith(queryLower)) return 3;
+  if (code.includes(queryLower)) return 4;
+  if (name.includes(queryLower)) return 5;
+  if (company.includes(queryLower)) return 6;
+  return 7;
+}
+
+function scoreProductSearchMatch(
+  row: Pick<ActiveProductRow, 'code' | 'name'>,
+  queryLower: string,
+): number {
+  const code = row.code.toLowerCase();
+  const name = row.name.toLowerCase();
+  if (code === queryLower) return 0;
+  if (name === queryLower) return 1;
+  if (code.startsWith(queryLower)) return 2;
+  if (name.startsWith(queryLower)) return 3;
+  if (code.includes(queryLower)) return 4;
+  return 5;
+}
+
 @Injectable()
 export class ReturnsService {
   constructor(
@@ -320,94 +361,10 @@ export class ReturnsService {
   ) {}
 
   async getCreateOptions(brandId: string): Promise<TrackerCreateOptionsDto> {
-    const supabase = this.requestSupabase.getClient();
-
-    const [
-      dealersResult,
-      productsResult,
-      groupAliases,
-      allActiveMetadata,
-    ] = await Promise.all([
-      supabase
-        .from('dealers')
-        .select(
-          'id, brand_id, code, name, company_name, address, phone, email, region_id, status',
-        )
-        .eq('brand_id', brandId)
-        .eq('status', true)
-        .order('name', { ascending: true })
-        .returns<ActiveDealerRow[]>(),
-      supabase
-        .from('products')
-        .select(
-          'id, brand_id, code, name, description, price, status, product_type_id, product_group_id, product_category_id',
-        )
-        .eq('brand_id', brandId)
-        .eq('status', true)
-        .order('name', { ascending: true })
-        .returns<ActiveProductRow[]>(),
+    const [groupAliases, allActiveMetadata] = await Promise.all([
       this.metadataService.listGroupSettings(brandId),
       this.metadataService.list(brandId, undefined, undefined, false),
     ]);
-
-    if (dealersResult.error) {
-      throw new BadRequestException(
-        `Failed to fetch active dealers: ${dealersResult.error.message}`,
-      );
-    }
-    if (productsResult.error) {
-      throw new BadRequestException(
-        `Failed to fetch active products: ${productsResult.error.message}`,
-      );
-    }
-
-    const dealerRows = dealersResult.data ?? [];
-    const productRows = productsResult.data ?? [];
-
-    // Resolve all metadata labels (including inactive labels if referenced on master data)
-    const referencedMetaIds = new Set<string>();
-    for (const d of dealerRows) {
-      if (d.region_id) referencedMetaIds.add(d.region_id);
-    }
-    for (const p of productRows) {
-      if (p.product_type_id) referencedMetaIds.add(p.product_type_id);
-      if (p.product_group_id) referencedMetaIds.add(p.product_group_id);
-      if (p.product_category_id) referencedMetaIds.add(p.product_category_id);
-    }
-
-    const metaLookup = await this.metadataService.getItemsByIds(
-      brandId,
-      Array.from(referencedMetaIds),
-    );
-
-    const dealers: TrackerDealerOptionDto[] = dealerRows.map((d) => ({
-      id: d.id,
-      code: d.code,
-      name: d.name,
-      companyName: d.company_name ?? null,
-      address: d.address,
-      phone: d.phone ?? null,
-      email: d.email ?? null,
-      regionId: d.region_id,
-      regionLabel: metaLookup.get(d.region_id)?.metaValue ?? null,
-    }));
-
-    const products: TrackerProductOptionDto[] = productRows.map((p) => ({
-      id: p.id,
-      code: p.code,
-      name: p.name,
-      description: p.description ?? null,
-      price: roundCurrency(Number(p.price ?? 0)),
-      productTypeLabel: p.product_type_id
-        ? (metaLookup.get(p.product_type_id)?.metaValue ?? null)
-        : null,
-      productGroupLabel: p.product_group_id
-        ? (metaLookup.get(p.product_group_id)?.metaValue ?? null)
-        : null,
-      productCategoryLabel: p.product_category_id
-        ? (metaLookup.get(p.product_category_id)?.metaValue ?? null)
-        : null,
-    }));
 
     const returnTypes = allActiveMetadata.filter(
       (m) => m.metaKey === 'RETURN_TYPE',
@@ -438,8 +395,6 @@ export class ReturnsService {
     returnValueSlabs.sort((a, b) => a.minValue - b.minValue);
 
     return {
-      dealers,
-      products,
       groupAliases,
       returnTypes,
       returnReasons,
@@ -449,18 +404,169 @@ export class ReturnsService {
     };
   }
 
+  async searchActiveDealers(
+    brandId: string,
+    rawQuery?: string,
+    rawLimit = TRACKER_DEALER_SEARCH_LIMIT,
+  ): Promise<TrackerDealerOptionDto[]> {
+    const safeLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.floor(rawLimit), 25)
+        : TRACKER_DEALER_SEARCH_LIMIT;
+    const sanitized = sanitizePostgrestSearchTerm(rawQuery);
+
+    const supabase = this.requestSupabase.getClient();
+    let query = supabase
+      .from('dealers')
+      .select(
+        'id, brand_id, code, name, company_name, address, phone, email, region_id, status',
+      )
+      .eq('brand_id', brandId)
+      .eq('status', true);
+
+    if (sanitized) {
+      query = query
+        .or(
+          `code.ilike.%${sanitized}%,name.ilike.%${sanitized}%,company_name.ilike.%${sanitized}%,address.ilike.%${sanitized}%`,
+        )
+        .order('name', { ascending: true })
+        .limit(Math.max(safeLimit * 3, 25));
+    } else {
+      query = query.order('name', { ascending: true }).limit(safeLimit);
+    }
+
+    const { data, error } = await query.returns<ActiveDealerRow[]>();
+    if (error) {
+      throw new BadRequestException(
+        `Failed to search active dealers: ${error.message}`,
+      );
+    }
+
+    let rows = data ?? [];
+    if (sanitized && rows.length > 0) {
+      const qLower = sanitized.toLowerCase();
+      rows = [...rows]
+        .sort((a, b) => {
+          const scoreDiff =
+            scoreDealerSearchMatch(a, qLower) - scoreDealerSearchMatch(b, qLower);
+          if (scoreDiff !== 0) {
+            return scoreDiff;
+          }
+          return a.name.localeCompare(b.name);
+        })
+        .slice(0, safeLimit);
+    } else {
+      rows = rows.slice(0, safeLimit);
+    }
+
+    const regionIds = Array.from(
+      new Set(rows.map((d) => d.region_id).filter(Boolean)),
+    );
+    const metaLookup = await this.metadataService.getItemsByIds(
+      brandId,
+      regionIds,
+    );
+
+    return rows.map((d) => ({
+      id: d.id,
+      code: d.code,
+      name: d.name,
+      companyName: d.company_name ?? null,
+      address: d.address,
+      phone: d.phone ?? null,
+      email: d.email ?? null,
+      regionId: d.region_id,
+      regionLabel: metaLookup.get(d.region_id)?.metaValue ?? null,
+    }));
+  }
+
+  async searchActiveProducts(
+    brandId: string,
+    rawQuery?: string,
+    rawLimit = TRACKER_PRODUCT_SEARCH_LIMIT,
+  ): Promise<TrackerProductOptionDto[]> {
+    const safeLimit =
+      Number.isFinite(rawLimit) && rawLimit > 0
+        ? Math.min(Math.floor(rawLimit), 20)
+        : TRACKER_PRODUCT_SEARCH_LIMIT;
+    const sanitized = sanitizePostgrestSearchTerm(rawQuery);
+    if (!sanitized) {
+      return [];
+    }
+
+    const supabase = this.requestSupabase.getClient();
+    const { data, error } = await supabase
+      .from('products')
+      .select(
+        'id, brand_id, code, name, description, price, status, product_type_id, product_group_id, product_category_id',
+      )
+      .eq('brand_id', brandId)
+      .eq('status', true)
+      .or(`code.ilike.%${sanitized}%,name.ilike.%${sanitized}%`)
+      .order('code', { ascending: true })
+      .limit(Math.max(safeLimit * 4, 20))
+      .returns<ActiveProductRow[]>();
+
+    if (error) {
+      throw new BadRequestException(
+        `Failed to search active products: ${error.message}`,
+      );
+    }
+
+    const qLower = sanitized.toLowerCase();
+    const topRows = [...(data ?? [])]
+      .sort((a, b) => {
+        const scoreDiff =
+          scoreProductSearchMatch(a, qLower) - scoreProductSearchMatch(b, qLower);
+        if (scoreDiff !== 0) {
+          return scoreDiff;
+        }
+        return a.code.localeCompare(b.code);
+      })
+      .slice(0, safeLimit);
+
+    const metaIds = new Set<string>();
+    for (const p of topRows) {
+      if (p.product_type_id) metaIds.add(p.product_type_id);
+      if (p.product_group_id) metaIds.add(p.product_group_id);
+      if (p.product_category_id) metaIds.add(p.product_category_id);
+    }
+
+    const metaLookup = await this.metadataService.getItemsByIds(
+      brandId,
+      Array.from(metaIds),
+    );
+
+    return topRows.map((p) => ({
+      id: p.id,
+      code: p.code,
+      name: p.name,
+      description: p.description ?? null,
+      price: roundCurrency(Number(p.price ?? 0)),
+      productTypeLabel: p.product_type_id
+        ? (metaLookup.get(p.product_type_id)?.metaValue ?? null)
+        : null,
+      productGroupLabel: p.product_group_id
+        ? (metaLookup.get(p.product_group_id)?.metaValue ?? null)
+        : null,
+      productCategoryLabel: p.product_category_id
+        ? (metaLookup.get(p.product_category_id)?.metaValue ?? null)
+        : null,
+    }));
+  }
+
   async generateBulkItemsTemplateWorkbook(brandId: string): Promise<Buffer> {
     const supabase = this.requestSupabase.getClient();
-    const { data: activeProducts } = await supabase
+    const { data: sampleProducts } = await supabase
       .from('products')
-      .select('code, name, price')
+      .select('code')
       .eq('brand_id', brandId)
       .eq('status', true)
       .order('code', { ascending: true })
-      .limit(1000)
-      .returns<Array<{ code: string; name: string; price: number | string }>>();
+      .limit(1)
+      .returns<Array<{ code: string }>>();
 
-    const productsList = activeProducts ?? [];
+    const sampleCode = sampleProducts?.[0]?.code ?? 'PRD-0001';
 
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'RevLog 2.0';
@@ -480,34 +586,12 @@ export class ReturnsService {
     const headerRow = sheet.getRow(1);
     headerRow.font = { bold: true };
 
-    if (productsList.length > 0) {
-      const lookupSheet = workbook.addWorksheet('_Lookups', {
-        state: 'veryHidden',
-      });
-      productsList.forEach((p, idx) => {
-        lookupSheet.getCell(`A${idx + 1}`).value = p.code;
-      });
-
-      const formulaRange = `_Lookups!$A$1:$A$${productsList.length}`;
-      for (let rowIdx = 2; rowIdx <= 1000; rowIdx += 1) {
-        sheet.getCell(`C${rowIdx}`).dataValidation = {
-          type: 'list',
-          allowBlank: true,
-          formulae: [formulaRange],
-          showErrorMessage: true,
-          errorTitle: 'Invalid Product Code',
-          error: 'Select an active Product Code from your brand catalog.',
-        };
-      }
-    }
-
     const instructionsSheet = workbook.addWorksheet('Instructions');
     instructionsSheet.columns = [
       { header: 'Column / Rule', key: 'rule', width: 30 },
       { header: 'Requirement & Sample', key: 'detail', width: 70 },
     ];
     instructionsSheet.getRow(1).font = { bold: true };
-    const sampleCode = productsList[0]?.code ?? 'PRD-0001';
     instructionsSheet.addRows([
       {
         rule: 'Atomic Validation Policy',
@@ -523,8 +607,8 @@ export class ReturnsService {
         detail: 'Strict YYYY-MM-DD calendar format (e.g., 2026-12-15).',
       },
       {
-        rule: 'Product Code (Mandatory)',
-        detail: `Must match an ACTIVE product in your brand catalog (e.g., ${sampleCode}).`,
+        rule: 'Product Code (Mandatory — Plain Text)',
+        detail: `Enter an ACTIVE Product Code from your brand catalog (e.g., ${sampleCode}). Validated against the database in batches on upload.`,
       },
       {
         rule: 'Quantity Sum Integrity (LP-07)',
@@ -547,26 +631,24 @@ export class ReturnsService {
   ): Promise<BulkItemValidationResultDto> {
     const rawRows = parseBulkItemSpreadsheetRows(fileBuffer);
 
-    const supabase = this.requestSupabase.getClient();
-    const { data: catalogRows, error } = await supabase
-      .from('products')
-      .select('id, code, name, price, status')
-      .eq('brand_id', brandId)
-      .returns<
-        Array<{
-          id: string;
-          code: string;
-          name: string;
-          price: number | string;
-          status: boolean;
-        }>
-      >();
+    // Collect only the unique non-empty lowercase product codes present in the uploaded sheet
+    const uniqueLowerCodes = Array.from(
+      new Set(
+        rawRows
+          .map((rawRow) => {
+            const norm = normalizeSheetRowKeys(rawRow);
+            return readCellString(norm, ['productcode', 'code', 'sku'])
+              .trim()
+              .toLowerCase();
+          })
+          .filter((code) => code.length > 0),
+      ),
+    );
 
-    if (error) {
-      throw new BadRequestException(
-        `Failed to load brand product catalog: ${error.message}`,
-      );
-    }
+    const catalogRows = await this.fetchProductsByLowerCodesInBatches(
+      brandId,
+      uniqueLowerCodes,
+    );
 
     const activeByCode = new Map<
       string,
@@ -1388,6 +1470,98 @@ export class ReturnsService {
     }
 
     return ownerUser.id;
+  }
+
+  private async fetchProductsByLowerCodesInBatches(
+    brandId: string,
+    uniqueLowerCodes: readonly string[],
+  ): Promise<
+    Array<{
+      id: string;
+      code: string;
+      name: string;
+      price: number | string;
+      status: boolean;
+    }>
+  > {
+    if (uniqueLowerCodes.length === 0) {
+      return [];
+    }
+
+    const supabase = this.requestSupabase.getClient();
+    const batchSize = 200;
+    const collected: Array<{
+      id: string;
+      code: string;
+      name: string;
+      price: number | string;
+      status: boolean;
+    }> = [];
+
+    for (let offset = 0; offset < uniqueLowerCodes.length; offset += batchSize) {
+      const chunk = uniqueLowerCodes.slice(offset, offset + batchSize);
+
+      const { data: rpcRows, error: rpcError } = await supabase.rpc(
+        'lookup_brand_products_by_codes',
+        {
+          p_brand_id: brandId,
+          p_lower_codes: chunk,
+        },
+      );
+
+      if (!rpcError && Array.isArray(rpcRows)) {
+        collected.push(
+          ...(rpcRows as Array<{
+            id: string;
+            code: string;
+            name: string;
+            price: number | string;
+            status: boolean;
+          }>),
+        );
+        continue;
+      }
+
+      // Fallback batched query if migration 20260105100000 is not yet applied on Dev DB or in lightweight mocks
+      const safeClauses = chunk
+        .map((code) => code.replace(/[,()*%\\]/g, ''))
+        .filter((code) => code.length > 0)
+        .map((code) => `code.ilike.${code}`);
+
+      if (safeClauses.length === 0) {
+        continue;
+      }
+
+      const { data: fallbackRows, error: fallbackError } = await supabase
+        .from('products')
+        .select('id, code, name, price, status')
+        .eq('brand_id', brandId)
+        .or(safeClauses.join(','))
+        .returns<
+          Array<{
+            id: string;
+            code: string;
+            name: string;
+            price: number | string;
+            status: boolean;
+          }>
+        >();
+
+      if (fallbackError) {
+        throw new BadRequestException(
+          `Failed to load brand products for uploaded codes: ${fallbackError.message}`,
+        );
+      }
+
+      const chunkSet = new Set(chunk);
+      for (const row of fallbackRows ?? []) {
+        if (chunkSet.has(row.code.trim().toLowerCase())) {
+          collected.push(row);
+        }
+      }
+    }
+
+    return collected;
   }
 
   private async resolveUserFullName(userId: string): Promise<string | null> {

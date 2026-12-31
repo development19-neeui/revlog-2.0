@@ -7,17 +7,22 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Query,
   Res,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import type {
-  BulkItemValidationResultDto,
-  ReturnTicketCreatedDto,
-  TicketAttachmentDto,
-  TrackerCreateOptionsDto,
+import {
+  TRACKER_DEALER_SEARCH_LIMIT,
+  TRACKER_PRODUCT_SEARCH_LIMIT,
+  type BulkItemValidationResultDto,
+  type ReturnTicketCreatedDto,
+  type TicketAttachmentDto,
+  type TrackerCreateOptionsDto,
+  type TrackerDealerOptionDto,
+  type TrackerProductOptionDto,
 } from '@revlog/shared-types';
 import type { Response } from 'express';
 import {
@@ -62,6 +67,34 @@ export class ReturnsController {
     @CurrentTenant() tenant: TenantContext,
   ): Promise<TrackerCreateOptionsDto> {
     return this.returnsService.getCreateOptions(tenant.brandId);
+  }
+
+  @Get('dealers/search')
+  searchDealers(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('q') q?: string,
+    @Query('limit') limit?: string,
+  ): Promise<TrackerDealerOptionDto[]> {
+    const parsedLimit = limit ? Number(limit) : TRACKER_DEALER_SEARCH_LIMIT;
+    return this.returnsService.searchActiveDealers(
+      tenant.brandId,
+      q,
+      parsedLimit,
+    );
+  }
+
+  @Get('products/search')
+  searchProducts(
+    @CurrentTenant() tenant: TenantContext,
+    @Query('q') q?: string,
+    @Query('limit') limit?: string,
+  ): Promise<TrackerProductOptionDto[]> {
+    const parsedLimit = limit ? Number(limit) : TRACKER_PRODUCT_SEARCH_LIMIT;
+    return this.returnsService.searchActiveProducts(
+      tenant.brandId,
+      q,
+      parsedLimit,
+    );
   }
 
   @Get('returns/bulk-items/template')

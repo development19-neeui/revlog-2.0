@@ -2,10 +2,13 @@ import {
   ChangeDetectionStrategy,
   Component,
   computed,
+  ElementRef,
+  HostListener,
   inject,
   OnDestroy,
   OnInit,
   signal,
+  ViewChild,
 } from '@angular/core';
 import {
   FormControl,
@@ -19,6 +22,10 @@ import {
   MAX_ATTACHMENTS_PER_STAGE,
   METADATA_KEY_LABELS,
   RETURN_TICKET_STAGE_LABELS,
+  TRACKER_DEALER_SEARCH_LIMIT,
+  TRACKER_PRODUCT_SEARCH_LIMIT,
+  TRACKER_SEARCH_DEBOUNCE_MS,
+  TRACKER_SEARCH_MIN_CHARS,
   type BulkItemErrorDto,
   type CustomMetadataRecord,
   type MetadataGroupSettingDto,
@@ -30,7 +37,8 @@ import {
   type TrackerProductOptionDto,
   type TrackerReturnValueSlabOptionDto,
 } from '@revlog/shared-types';
-import { firstValueFrom } from 'rxjs';
+import { EMPTY, firstValueFrom, of, Subject, Subscription, timer } from 'rxjs';
+import { catchError, finalize, map, switchMap } from 'rxjs/operators';
 import { AuthService } from '../../../core/services/auth.service';
 import {
   formatBytesCompact,
@@ -95,6 +103,32 @@ export interface DraftReturnLineItem {
   initScrapQty: number;
   initDamagedQty: number;
   lineTotal: number;
+}
+
+export interface InvoiceLineItemGroup {
+  invoiceKey: string;
+  invoiceNumber: string;
+  invoiceDates: string[];
+  primaryInvoiceDate: string;
+  items: DraftReturnLineItem[];
+  productCount: number;
+  totalQty: number;
+  subtotalValue: number;
+}
+
+type SearchTriggerRequest =
+  | { kind: 'CANCEL' }
+  | {
+      kind: 'SEARCH';
+      query: string;
+      immediate: boolean;
+      bypassCache?: boolean;
+    };
+
+const MAX_SESSION_SEARCH_CACHE_ENTRIES = 30;
+
+export function normalizeSearchCacheKey(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 export interface ManualLineItemFormModel {
@@ -229,6 +263,91 @@ export function filterActiveProductOptions(
       (p.productCategoryLabel ?? '').toLowerCase().includes(q) ||
       (p.productGroupLabel ?? '').toLowerCase().includes(q),
   );
+}
+
+export function searchTopActiveProducts(
+  products: readonly TrackerProductOptionDto[],
+  query: string,
+  limit = 5,
+): TrackerProductOptionDto[] {
+  const q = query.trim().toLowerCase();
+  if (!q || limit <= 0) {
+    return [];
+  }
+
+  const scored: Array<{ product: TrackerProductOptionDto; score: number }> = [];
+
+  for (const product of products) {
+    const codeLower = product.code.toLowerCase();
+    const nameLower = product.name.toLowerCase();
+
+    let score = -1;
+    if (codeLower === q) {
+      score = 0;
+    } else if (nameLower === q) {
+      score = 1;
+    } else if (codeLower.startsWith(q)) {
+      score = 2;
+    } else if (nameLower.startsWith(q)) {
+      score = 3;
+    } else if (codeLower.includes(q)) {
+      score = 4;
+    } else if (nameLower.includes(q)) {
+      score = 5;
+    }
+
+    if (score >= 0) {
+      scored.push({ product, score });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (a.score !== b.score) {
+      return a.score - b.score;
+    }
+    return a.product.code.localeCompare(b.product.code);
+  });
+
+  return scored.slice(0, limit).map((entry) => entry.product);
+}
+
+export function groupDraftItemsByInvoice(
+  items: readonly DraftReturnLineItem[],
+): InvoiceLineItemGroup[] {
+  const groupsMap = new Map<string, InvoiceLineItemGroup>();
+
+  for (const item of items) {
+    const cleanInvoiceNo = item.invoiceNumber.trim();
+    const key = cleanInvoiceNo.toUpperCase();
+    const cleanDate = item.invoiceDate.trim();
+
+    let group = groupsMap.get(key);
+    if (!group) {
+      group = {
+        invoiceKey: key,
+        invoiceNumber: cleanInvoiceNo,
+        invoiceDates: cleanDate ? [cleanDate] : [],
+        primaryInvoiceDate: cleanDate || '—',
+        items: [],
+        productCount: 0,
+        totalQty: 0,
+        subtotalValue: 0,
+      };
+      groupsMap.set(key, group);
+    } else if (cleanDate && !group.invoiceDates.includes(cleanDate)) {
+      group.invoiceDates.push(cleanDate);
+      group.primaryInvoiceDate = group.invoiceDates.join(', ');
+    }
+
+    group.items.push(item);
+    group.productCount = group.items.length;
+    group.totalQty += item.initTotalQty;
+    group.subtotalValue = roundWizardCurrency(
+      group.subtotalValue + item.lineTotal,
+    );
+  }
+
+  return Array.from(groupsMap.values());
 }
 
 export function matchValueSlabPreview(
@@ -635,55 +754,159 @@ export function createClassificationForm(): FormGroup<ClassificationFormModel> {
 
                     <button
                       type="button"
+                      data-testid="remove-selected-dealer-btn"
                       (click)="clearSelectedDealer()"
                       class="rl-btn-secondary px-4 text-label-sm"
                     >
-                      Change Dealer
+                      Remove selected dealer
                     </button>
                   </div>
                 </div>
               }
 
-              <!-- Searchable Active Dealer Combobox -->
+              <!-- On-Demand Debounced Active Dealer Search (Initial 10 + 800ms Live API, Zero-Flicker Stale-While-Revalidate) -->
               <div class="space-y-3">
-                <label for="dealerSearchInput" class="rl-label">
-                  Search Active Dealers *
-                </label>
+                <div class="flex min-h-[24px] flex-wrap items-center justify-between gap-2">
+                  <label for="dealerSearchInput" class="rl-label">
+                    Search Active Dealers *
+                  </label>
+
+                  @if (searchingDealers()) {
+                    <span
+                      aria-live="polite"
+                      class="inline-flex items-center gap-1.5 font-mono text-mono-sm text-accent"
+                    >
+                      <span
+                        class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent"
+                        aria-hidden="true"
+                      ></span>
+                      <span>Searching dealers...</span>
+                    </span>
+                  } @else if (dealerSearchNeedsMoreChars()) {
+                    <span
+                      data-testid="dealer-search-min-chars-hint"
+                      class="text-body-sm text-muted"
+                    >
+                      Type {{ minSearchChars }}+ chars for live search (or press Enter)
+                    </span>
+                  } @else {
+                    <span class="font-mono text-mono-sm text-muted">
+                      {{
+                        dealerSearchQuery().trim()
+                          ? 'Showing ' +
+                            dealerOptions().length +
+                            ' match(es) (top ' +
+                            dealerSearchLimit +
+                            ')'
+                          : 'Showing initial ' +
+                            dealerOptions().length +
+                            ' active dealer(s)'
+                      }}
+                    </span>
+                  }
+                </div>
+
                 <div role="search" aria-label="Search Active Dealers">
                   <div class="relative">
-                    <span
-                      class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[20px] text-muted"
+                    <div
+                      class="pointer-events-none absolute inset-y-0 left-0 flex w-11 items-center justify-center"
                       aria-hidden="true"
                     >
-                      search
-                    </span>
+                      @if (searchingDealers()) {
+                        <svg
+                          data-testid="dealer-search-spinner"
+                          class="block h-[18px] w-[18px] shrink-0 origin-center animate-spin text-accent"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                        >
+                          <circle
+                            cx="12"
+                            cy="12"
+                            r="9"
+                            stroke="currentColor"
+                            stroke-width="2.5"
+                            stroke-opacity="0.22"
+                          />
+                          <path
+                            d="M21 12a9 9 0 0 0-9-9"
+                            stroke="currentColor"
+                            stroke-width="2.5"
+                            stroke-linecap="round"
+                          />
+                        </svg>
+                      } @else {
+                        <span
+                          class="material-symbols-outlined block h-5 w-5 text-[20px] leading-5 text-muted"
+                        >
+                          search
+                        </span>
+                      }
+                    </div>
                     <input
                       id="dealerSearchInput"
-                      type="search"
+                      data-testid="dealer-search-input"
+                      type="text"
                       name="dealerSearch"
+                      enterkeyhint="search"
+                      autocomplete="off"
                       autocorrect="off"
                       autocapitalize="none"
                       spellcheck="false"
                       [ngModel]="dealerSearchQuery()"
-                      (ngModelChange)="dealerSearchQuery.set($event)"
-                      placeholder="Search by Code (DLR-0001), Dealer Name, Company, or City/Address..."
-                      class="rl-input pl-11"
+                      (ngModelChange)="onDealerSearchInput($event)"
+                      (keydown.enter)="onDealerSearchEnter($event)"
+                      placeholder="Type Code (DLR-0001), Dealer Name, Company, or City..."
+                      class="rl-input pl-11 pr-36"
                     />
+
+                    <div class="absolute inset-y-0 right-1.5 flex items-center gap-1">
+                      @if (dealerSearchQuery()) {
+                        <button
+                          type="button"
+                          data-testid="clear-dealer-search-btn"
+                          aria-label="Clear dealer search"
+                          (click)="clearDealerSearchQuery()"
+                          class="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted transition duration-state hover:bg-elevated hover:text-primary"
+                        >
+                          <span
+                            class="material-symbols-outlined block h-[18px] w-[18px] text-[18px] leading-[18px]"
+                            aria-hidden="true"
+                          >
+                            close
+                          </span>
+                        </button>
+                      }
+                      <button
+                        type="button"
+                        data-testid="trigger-dealer-search-btn"
+                        (click)="executeDealerSearch()"
+                        class="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-elevated px-3 py-1 text-label-sm font-semibold text-primary transition duration-state hover:bg-brand hover:text-brand-contrast"
+                      >
+                        <span>Search</span>
+                        <span class="font-mono text-mono-sm opacity-75">&crarr;</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
                 <div
                   role="listbox"
                   aria-label="Active Dealers"
-                  class="max-h-80 divide-y divide-border overflow-y-auto rounded-xl border border-border bg-surface"
+                  data-testid="dealer-results-listbox"
+                  [attr.aria-busy]="searchingDealers()"
+                  [class]="
+                    searchingDealers()
+                      ? 'max-h-80 min-h-[220px] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-surface opacity-60 transition-opacity duration-150'
+                      : 'max-h-80 min-h-[220px] divide-y divide-border overflow-y-auto rounded-xl border border-border bg-surface transition-opacity duration-150'
+                  "
                 >
-                  @for (dealer of filteredDealers(); track dealer.id) {
+                  @for (dealer of dealerOptions(); track dealer.id) {
                     <button
                       type="button"
                       role="option"
                       [attr.data-testid]="'dealer-option-' + dealer.code"
                       [attr.aria-selected]="selectedDealerId() === dealer.id"
-                      (click)="selectDealer(dealer.id)"
+                      (click)="selectDealer(dealer)"
                       [class]="
                         selectedDealerId() === dealer.id
                           ? 'flex min-h-touch w-full flex-wrap items-center justify-between gap-3 bg-accent/10 px-4 py-3.5 text-left transition duration-state'
@@ -713,7 +936,7 @@ export function createClassificationForm(): FormGroup<ClassificationFormModel> {
                       </span>
                     </button>
                   } @empty {
-                    <div class="px-4 py-8 text-center text-body-md text-muted">
+                    <div class="flex min-h-[220px] items-center justify-center px-4 py-8 text-center text-body-md text-muted">
                       No active dealers match your search.
                     </div>
                   }
@@ -827,40 +1050,254 @@ export function createClassificationForm(): FormGroup<ClassificationFormModel> {
                     </div>
                   </div>
 
-                  <!-- Searchable Active Product Combobox -->
-                  <div class="space-y-2">
-                    <label for="productSearchInput" class="rl-label">
-                      Active Product (Search by Code or Name) *
-                    </label>
-                    <input
-                      id="productSearchInput"
-                      type="search"
-                      name="productSearch"
-                      autocorrect="off"
-                      autocapitalize="none"
-                      spellcheck="false"
-                      [ngModel]="productSearchQuery()"
-                      [ngModelOptions]="{ standalone: true }"
-                      (ngModelChange)="productSearchQuery.set($event)"
-                      placeholder="Filter products by Code (PRD-001) or Name..."
-                      class="rl-input bg-surface"
-                    />
+                  <!-- Single 800ms Debounced Floating Combobox Product Search Bar (Top 5 Matches, Zero Layout Shift) -->
+                  <div class="space-y-2.5">
+                    <div class="flex min-h-[24px] flex-wrap items-center justify-between gap-2">
+                      <label for="productSearchInput" class="rl-label">
+                        Active Product (Search by Code or Name) *
+                      </label>
 
-                    <select
-                      id="manualProductSelect"
-                      aria-label="Select Active Product"
-                      formControlName="productId"
-                      class="rl-input bg-surface"
-                    >
-                      <option value="">
-                        -- Select Active Product ({{ filteredProducts().length }} match) --
-                      </option>
-                      @for (prod of filteredProducts(); track prod.id) {
-                        <option [value]="prod.id">
-                          {{ prod.code }} — {{ prod.name }} ({{ formatCurrency(prod.price) }})
-                        </option>
+                      @if (searchingProducts()) {
+                        <span
+                          aria-live="polite"
+                          class="inline-flex items-center gap-1.5 font-mono text-mono-sm text-accent"
+                        >
+                          <span
+                            class="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent"
+                            aria-hidden="true"
+                          ></span>
+                          <span>Searching catalog...</span>
+                        </span>
+                      } @else if (productSearchNeedsMoreChars()) {
+                        <span
+                          data-testid="product-search-min-chars-hint"
+                          class="text-body-sm text-muted"
+                        >
+                          Type at least {{ minSearchChars }} characters (or press Enter)
+                        </span>
+                      } @else {
+                        <span class="font-mono text-mono-sm text-muted">
+                          Auto-searches after pause or press Enter
+                        </span>
                       }
-                    </select>
+                    </div>
+
+                    <div #productComboboxContainer class="relative">
+                      <div class="relative">
+                        <div
+                          class="pointer-events-none absolute inset-y-0 left-0 flex w-11 items-center justify-center"
+                          aria-hidden="true"
+                        >
+                          @if (searchingProducts()) {
+                            <svg
+                              data-testid="product-search-spinner"
+                              class="block h-[18px] w-[18px] shrink-0 origin-center animate-spin text-accent"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                            >
+                              <circle
+                                cx="12"
+                                cy="12"
+                                r="9"
+                                stroke="currentColor"
+                                stroke-width="2.5"
+                                stroke-opacity="0.22"
+                              />
+                              <path
+                                d="M21 12a9 9 0 0 0-9-9"
+                                stroke="currentColor"
+                                stroke-width="2.5"
+                                stroke-linecap="round"
+                              />
+                            </svg>
+                          } @else {
+                            <span
+                              class="material-symbols-outlined block h-5 w-5 text-[20px] leading-5 text-muted"
+                            >
+                              search
+                            </span>
+                          }
+                        </div>
+                        <input
+                          id="productSearchInput"
+                          data-testid="product-search-input"
+                          type="text"
+                          role="combobox"
+                          aria-autocomplete="list"
+                          aria-controls="product-search-listbox"
+                          [attr.aria-expanded]="
+                            productDropdownOpen() && productSearchExecuted()
+                          "
+                          name="productSearch"
+                          enterkeyhint="search"
+                          autocomplete="off"
+                          autocorrect="off"
+                          autocapitalize="none"
+                          spellcheck="false"
+                          [ngModel]="productSearchQuery()"
+                          [ngModelOptions]="{ standalone: true }"
+                          (ngModelChange)="onProductSearchInput($event)"
+                          (focus)="onProductSearchFocus()"
+                          (keydown)="onProductSearchKeydown($event)"
+                          placeholder="Type Product Code or Name (e.g., SPT-DRL-10)..."
+                          class="rl-input bg-surface pl-11 pr-36"
+                        />
+
+                        <div class="absolute inset-y-0 right-1.5 flex items-center gap-1">
+                          @if (productSearchQuery()) {
+                            <button
+                              type="button"
+                              data-testid="clear-product-search-btn"
+                              aria-label="Clear product search"
+                              (click)="clearProductSearchQuery()"
+                              class="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted transition duration-state hover:bg-elevated hover:text-primary"
+                            >
+                              <span
+                                class="material-symbols-outlined block h-[18px] w-[18px] text-[18px] leading-[18px]"
+                                aria-hidden="true"
+                              >
+                                close
+                              </span>
+                            </button>
+                          }
+                          <button
+                            type="button"
+                            data-testid="trigger-product-search-btn"
+                            (click)="executeProductSearch()"
+                            class="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-elevated px-3 py-1 text-label-sm font-semibold text-primary transition duration-state hover:bg-brand hover:text-brand-contrast"
+                          >
+                            <span>Search</span>
+                            <span class="font-mono text-mono-sm opacity-75">&crarr;</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <!-- Floating Anchored Dropdown Popover (Zero Vertical Shift on Quantity Inputs Below) -->
+                      @if (searchingProducts() && !productSearchExecuted()) {
+                        <div
+                          class="absolute left-0 right-0 top-full z-30 mt-1.5 rounded-xl border border-border bg-surface p-2.5 shadow-modal"
+                        >
+                          <app-skeleton
+                            variant="select"
+                            ariaLabel="Searching active products"
+                          />
+                        </div>
+                      } @else if (productSearchExecuted() && productDropdownOpen()) {
+                        <div
+                          id="product-search-listbox"
+                          role="listbox"
+                          aria-label="Top Matching Products"
+                          data-testid="product-search-results"
+                          [attr.aria-busy]="searchingProducts()"
+                          [class]="
+                            searchingProducts()
+                              ? 'absolute left-0 right-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-border bg-surface opacity-70 shadow-modal transition-opacity duration-150'
+                              : 'absolute left-0 right-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-border bg-surface shadow-modal transition-opacity duration-150'
+                          "
+                        >
+                          <div class="flex items-center justify-between gap-2 border-b border-border bg-elevated px-4 py-2 text-label-sm text-muted">
+                            <span>
+                              Top {{ productSearchResults().length }} match(es) for
+                              <strong class="font-mono text-primary">
+                                "{{ submittedProductSearchQuery() }}"
+                              </strong>
+                            </span>
+                            <span class="font-mono text-mono-sm">
+                              {{
+                                searchingProducts()
+                                  ? 'Updating...'
+                                  : 'Max ' + productSearchLimit + ' • Esc to close'
+                              }}
+                            </span>
+                          </div>
+
+                          @if (productSearchResults().length > 0) {
+                            <div
+                              (mouseleave)="activeProductOptionIndex.set(-1)"
+                              class="max-h-72 divide-y divide-border overflow-y-auto"
+                            >
+                              @for (prod of productSearchResults(); track prod.id; let idx = $index) {
+                                <button
+                                  type="button"
+                                  role="option"
+                                  [attr.data-testid]="'product-search-option-' + prod.code"
+                                  [attr.aria-selected]="
+                                    activeProductOptionIndex() === idx ||
+                                    selectedManualProduct()?.id === prod.id
+                                  "
+                                  (mousedown)="$event.preventDefault()"
+                                  (mouseenter)="activeProductOptionIndex.set(idx)"
+                                  (click)="selectProductFromSearch(prod)"
+                                  [class]="
+                                    activeProductOptionIndex() === idx
+                                      ? 'flex min-h-touch w-full flex-wrap items-center justify-between gap-3 bg-elevated px-4 py-3 text-left transition duration-state'
+                                      : 'flex min-h-touch w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left transition duration-state hover:bg-elevated'
+                                  "
+                                >
+                                  <div class="min-w-0 flex-1">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                      <span class="font-mono text-mono-sm font-semibold text-accent">
+                                        {{ prod.code }}
+                                      </span>
+                                      <span class="font-semibold text-primary">
+                                        {{ prod.name }}
+                                      </span>
+                                      @if (prod.productGroupLabel || prod.productCategoryLabel) {
+                                        <span class="rl-badge-neutral">
+                                          {{ prod.productCategoryLabel ?? prod.productGroupLabel }}
+                                        </span>
+                                      }
+                                    </div>
+                                  </div>
+                                  <span class="font-mono text-mono-md font-semibold text-primary">
+                                    {{ formatCurrency(prod.price) }}
+                                  </span>
+                                </button>
+                              }
+                            </div>
+                          } @else {
+                            <div class="px-4 py-6 text-center text-body-sm text-muted">
+                              No active products matched "{{ submittedProductSearchQuery() }}".
+                              Refine your code or name to search again.
+                            </div>
+                          }
+                        </div>
+                      }
+                    </div>
+
+                    @if (selectedManualProduct(); as selectedProd) {
+                      <div
+                        data-testid="selected-manual-product-card"
+                        class="flex flex-wrap items-center justify-between gap-3 rounded-xl border-2 border-accent bg-surface px-4 py-3"
+                      >
+                        <div class="min-w-0">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="rl-badge-ok">Selected Product</span>
+                            <span class="font-mono text-mono-sm font-semibold text-accent">
+                              {{ selectedProd.code }}
+                            </span>
+                            <span class="font-semibold text-primary">
+                              {{ selectedProd.name }}
+                            </span>
+                          </div>
+                          <p class="mt-0.5 font-mono text-mono-sm text-secondary">
+                            Reference Unit Price:
+                            <strong class="text-primary">
+                              {{ formatCurrency(selectedProd.price) }}
+                            </strong>
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          data-testid="clear-selected-product-btn"
+                          (click)="clearSelectedManualProduct()"
+                          class="rl-btn-secondary px-3.5 py-1.5 text-label-sm"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    }
                   </div>
 
                   <!-- iPad-Friendly >= 44px Quantity Inputs -->
@@ -1100,15 +1537,27 @@ export function createClassificationForm(): FormGroup<ClassificationFormModel> {
               }
             </div>
 
-            <!-- Added Line Items Preview Table & Running Calculated Value -->
+            <!-- Added Line Items Grouped by Invoice & Running Calculated Value -->
             <div class="rl-card p-0">
               <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
                 <div class="flex flex-wrap items-center gap-2.5">
                   <h3 class="font-display text-headline-sm text-primary">
                     Return Line Items
                   </h3>
-                  <span class="rl-badge-neutral font-mono text-mono-sm">
-                    {{ lineItems().length }} Item(s) • {{ totalUnitsCount() }} Qty
+                  <span
+                    data-testid="invoice-count-badge"
+                    class="rl-badge-info font-mono text-mono-sm"
+                  >
+                    {{ groupedInvoices().length }}
+                    {{ groupedInvoices().length === 1 ? 'Invoice' : 'Invoices' }}
+                  </span>
+                  <span
+                    data-testid="product-count-badge"
+                    class="rl-badge-neutral font-mono text-mono-sm"
+                  >
+                    {{ lineItems().length }}
+                    {{ lineItems().length === 1 ? 'Product' : 'Products' }} •
+                    {{ totalUnitsCount() }} Qty
                   </span>
                 </div>
 
@@ -1140,71 +1589,147 @@ export function createClassificationForm(): FormGroup<ClassificationFormModel> {
                   .xlsx sheet.
                 </div>
               } @else {
-                <div class="overflow-x-auto">
-                  <table class="min-w-full divide-y divide-border text-left">
-                    <thead class="bg-elevated">
-                      <tr>
-                        <th scope="col" class="rl-th">Invoice</th>
-                        <th scope="col" class="rl-th">Product</th>
-                        <th scope="col" class="rl-th">Unit Price</th>
-                        <th scope="col" class="rl-th">Qty Breakdown</th>
-                        <th scope="col" class="rl-th">Line Total</th>
-                        <th scope="col" class="rl-th text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-border">
-                      @for (item of lineItems(); track item.localId) {
-                        <tr data-testid="draft-line-item-row" class="hover:bg-elevated/60">
-                          <td class="rl-td">
-                            <p class="font-mono text-mono-sm font-semibold text-primary">
-                              {{ item.invoiceNumber }}
-                            </p>
-                            <p class="font-mono text-mono-sm text-muted">
-                              {{ item.invoiceDate }}
-                            </p>
-                          </td>
-                          <td class="rl-td">
-                            <p class="font-mono text-mono-sm font-semibold text-accent">
-                              {{ item.productCode }}
-                            </p>
-                            <p class="text-body-sm text-primary">
-                              {{ item.productName }}
-                            </p>
-                          </td>
-                          <td class="rl-td font-mono text-mono-md">
-                            {{ formatCurrency(item.unitPrice) }}
-                          </td>
-                          <td class="rl-td">
-                            <div class="flex flex-wrap items-center gap-1.5 font-mono text-mono-sm">
-                              <span class="rl-badge-neutral">
-                                Total: {{ item.initTotalQty }}
+                <div class="space-y-4 p-4 sm:p-5">
+                  @for (
+                    group of groupedInvoices();
+                    track group.invoiceKey;
+                    let invIdx = $index
+                  ) {
+                    <div
+                      data-testid="invoice-group-card"
+                      [attr.data-invoice-number]="group.invoiceNumber"
+                      class="overflow-hidden rounded-xl border border-border bg-surface"
+                    >
+                      <!-- Invoice Group Header -->
+                      <div
+                        class="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-elevated px-4 py-3 sm:px-5"
+                      >
+                        <div class="flex flex-wrap items-center gap-2.5">
+                          <span
+                            class="inline-flex h-7 w-7 items-center justify-center rounded-full bg-brand font-mono text-mono-sm font-bold text-brand-contrast"
+                          >
+                            {{ invIdx + 1 }}
+                          </span>
+                          <div>
+                            <div class="flex flex-wrap items-center gap-2">
+                              <span class="font-mono text-title-md font-semibold text-primary">
+                                {{ group.invoiceNumber }}
                               </span>
-                              <span class="rl-badge-ok">OK: {{ item.initOkQty }}</span>
-                              <span class="rl-badge-warn">
-                                Scrap: {{ item.initScrapQty }}
+                              <span
+                                data-testid="invoice-group-product-count"
+                                class="rl-badge-ok font-mono text-mono-sm"
+                              >
+                                {{ group.productCount }}
+                                {{ group.productCount === 1 ? 'Product' : 'Products' }}
                               </span>
-                              <span class="rl-badge-danger">
-                                Dmg: {{ item.initDamagedQty }}
+                              <span class="rl-badge-neutral font-mono text-mono-sm">
+                                {{ group.totalQty }} Qty
                               </span>
                             </div>
-                          </td>
-                          <td class="rl-td font-mono text-mono-md font-semibold text-primary">
-                            {{ formatCurrency(item.lineTotal) }}
-                          </td>
-                          <td class="rl-td text-right">
+                            <p class="mt-0.5 font-mono text-mono-sm text-muted">
+                              Invoice Date: {{ group.primaryInvoiceDate }}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div class="flex flex-wrap items-center gap-3">
+                          <div class="text-right">
+                            <p class="text-label-sm uppercase tracking-wider text-muted">
+                              Invoice Subtotal
+                            </p>
+                            <p class="font-mono text-title-md font-semibold text-primary">
+                              {{ formatCurrency(group.subtotalValue) }}
+                            </p>
+                          </div>
+
+                          @if (itemInputMode() === 'MANUAL') {
                             <button
                               type="button"
-                              [attr.aria-label]="'Remove ' + item.productCode"
-                              (click)="removeLineItem(item.localId)"
-                              class="rl-btn-secondary px-3 py-1.5 text-label-sm"
+                              [attr.data-testid]="'use-invoice-group-btn-' + group.invoiceNumber"
+                              (click)="useInvoiceGroupForEntry(group)"
+                              class="rl-btn-secondary px-3.5 py-1.5 text-label-sm"
                             >
-                              Remove
+                              <span
+                                class="material-symbols-outlined text-[16px] text-accent"
+                                aria-hidden="true"
+                              >
+                                add
+                              </span>
+                              <span>Add Product</span>
                             </button>
-                          </td>
-                        </tr>
-                      }
-                    </tbody>
-                  </table>
+                          }
+                        </div>
+                      </div>
+
+                      <!-- Products Under This Invoice -->
+                      <div class="overflow-x-auto">
+                        <table class="min-w-full divide-y divide-border text-left">
+                          <thead class="bg-elevated/50">
+                            <tr>
+                              <th scope="col" class="rl-th">Product</th>
+                              <th scope="col" class="rl-th">Unit Price</th>
+                              <th scope="col" class="rl-th">Qty Breakdown</th>
+                              <th scope="col" class="rl-th">Line Total</th>
+                              <th scope="col" class="rl-th text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody class="divide-y divide-border">
+                            @for (item of group.items; track item.localId) {
+                              <tr
+                                data-testid="draft-line-item-row"
+                                class="hover:bg-elevated/60"
+                              >
+                                <td class="rl-td">
+                                  <p class="font-mono text-mono-sm font-semibold text-accent">
+                                    {{ item.productCode }}
+                                  </p>
+                                  <p class="text-body-sm text-primary">
+                                    {{ item.productName }}
+                                  </p>
+                                </td>
+                                <td class="rl-td font-mono text-mono-md">
+                                  {{ formatCurrency(item.unitPrice) }}
+                                </td>
+                                <td class="rl-td">
+                                  <div
+                                    class="flex flex-wrap items-center gap-1.5 font-mono text-mono-sm"
+                                  >
+                                    <span class="rl-badge-neutral">
+                                      Total: {{ item.initTotalQty }}
+                                    </span>
+                                    <span class="rl-badge-ok">
+                                      OK: {{ item.initOkQty }}
+                                    </span>
+                                    <span class="rl-badge-warn">
+                                      Scrap: {{ item.initScrapQty }}
+                                    </span>
+                                    <span class="rl-badge-danger">
+                                      Dmg: {{ item.initDamagedQty }}
+                                    </span>
+                                  </div>
+                                </td>
+                                <td
+                                  class="rl-td font-mono text-mono-md font-semibold text-primary"
+                                >
+                                  {{ formatCurrency(item.lineTotal) }}
+                                </td>
+                                <td class="rl-td text-right">
+                                  <button
+                                    type="button"
+                                    [attr.aria-label]="'Remove ' + item.productCode"
+                                    (click)="removeLineItem(item.localId)"
+                                    class="rl-btn-secondary px-3 py-1.5 text-label-sm"
+                                  >
+                                    Remove
+                                  </button>
+                                </td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  }
                 </div>
               }
             </div>
@@ -1600,7 +2125,8 @@ export function createClassificationForm(): FormGroup<ClassificationFormModel> {
                     Invoices & Line Items
                   </p>
                   <p class="mt-1 font-mono text-title-md text-primary">
-                    {{ lineItems().length }} line item(s) • {{ totalUnitsCount() }} total
+                    {{ groupedInvoices().length }} invoice(s) •
+                    {{ lineItems().length }} product(s) • {{ totalUnitsCount() }} total
                     units
                   </p>
                 </div>
@@ -1743,6 +2269,23 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
 
   readonly steps = RETURN_WIZARD_STEPS;
   readonly maxAttachments = MAX_ATTACHMENTS_PER_STAGE;
+  readonly minSearchChars = TRACKER_SEARCH_MIN_CHARS;
+  readonly dealerSearchLimit = TRACKER_DEALER_SEARCH_LIMIT;
+  readonly productSearchLimit = TRACKER_PRODUCT_SEARCH_LIMIT;
+
+  @ViewChild('productComboboxContainer')
+  private productComboboxContainer?: ElementRef<HTMLElement>;
+
+  private readonly dealerSearchRequests$ = new Subject<SearchTriggerRequest>();
+  private readonly productSearchRequests$ = new Subject<SearchTriggerRequest>();
+  private readonly subscriptions = new Subscription();
+  private readonly dealerQueryCache = new Map<string, TrackerDealerOptionDto[]>();
+  private readonly productQueryCache = new Map<
+    string,
+    TrackerProductOptionDto[]
+  >();
+  private lastResolvedDealerKey: string | null = null;
+  private lastResolvedProductKey: string | null = null;
 
   readonly loadingOptions = signal<boolean>(true);
   readonly options = signal<TrackerCreateOptionsDto | null>(null);
@@ -1751,13 +2294,23 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
 
   readonly currentStep = signal<WizardStepNumber>(1);
 
-  // Step 1 Signals
+  // Step 1 Signals (On-Demand Dealer Search)
   readonly dealerSearchQuery = signal<string>('');
+  readonly dealerOptions = signal<TrackerDealerOptionDto[]>([]);
+  readonly searchingDealers = signal<boolean>(false);
   readonly selectedDealerId = signal<string>('');
+  readonly selectedDealer = signal<TrackerDealerOptionDto | null>(null);
 
-  // Step 2 Signals
+  // Step 2 Signals (On-Demand Product Search)
   readonly itemInputMode = signal<LineItemInputMode>('MANUAL');
   readonly productSearchQuery = signal<string>('');
+  readonly submittedProductSearchQuery = signal<string>('');
+  readonly productSearchExecuted = signal<boolean>(false);
+  readonly productDropdownOpen = signal<boolean>(false);
+  readonly activeProductOptionIndex = signal<number>(-1);
+  readonly searchingProducts = signal<boolean>(false);
+  readonly productSearchResults = signal<TrackerProductOptionDto[]>([]);
+  readonly selectedManualProduct = signal<TrackerProductOptionDto | null>(null);
   readonly lineItems = signal<DraftReturnLineItem[]>([]);
   readonly manualLineError = signal<string | null>(null);
   readonly downloadingTemplate = signal<boolean>(false);
@@ -1793,26 +2346,22 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
     () => !this.authService.canInitiateReturns(),
   );
 
-  readonly filteredDealers = computed<TrackerDealerOptionDto[]>(() =>
-    filterActiveDealerOptions(
-      this.options()?.dealers ?? [],
-      this.dealerSearchQuery(),
-    ),
-  );
-
-  readonly selectedDealer = computed<TrackerDealerOptionDto | null>(() => {
-    const id = this.selectedDealerId();
-    if (!id) {
-      return null;
-    }
-    return (this.options()?.dealers ?? []).find((d) => d.id === id) ?? null;
+  readonly dealerSearchNeedsMoreChars = computed<boolean>(() => {
+    const len = this.dealerSearchQuery().trim().length;
+    return len > 0 && len < TRACKER_SEARCH_MIN_CHARS;
   });
 
-  readonly filteredProducts = computed<TrackerProductOptionDto[]>(() =>
-    filterActiveProductOptions(
-      this.options()?.products ?? [],
-      this.productSearchQuery(),
-    ),
+  readonly productSearchNeedsMoreChars = computed<boolean>(() => {
+    const len = this.productSearchQuery().trim().length;
+    return (
+      len > 0 &&
+      len < TRACKER_SEARCH_MIN_CHARS &&
+      !this.productSearchExecuted()
+    );
+  });
+
+  readonly groupedInvoices = computed<InvoiceLineItemGroup[]>(() =>
+    groupDraftItemsByInvoice(this.lineItems()),
   );
 
   readonly lastAddedInvoice = computed<{
@@ -1913,10 +2462,14 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
   });
 
   ngOnInit(): void {
+    this.setupLiveSearchStreams();
     void this.loadCreateOptions();
   }
 
   ngOnDestroy(): void {
+    this.subscriptions.unsubscribe();
+    this.dealerSearchRequests$.complete();
+    this.productSearchRequests$.complete();
     this.revokeAllAttachmentUrls();
   }
 
@@ -1979,13 +2532,95 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
     this.currentStep.set(target);
   }
 
-  selectDealer(dealerId: string): void {
-    this.selectedDealerId.set(dealerId);
+  selectDealer(dealerOrId: TrackerDealerOptionDto | string): void {
+    if (typeof dealerOrId === 'string') {
+      const found =
+        this.dealerOptions().find((d) => d.id === dealerOrId) ?? null;
+      this.selectedDealerId.set(found ? found.id : '');
+      this.selectedDealer.set(found);
+    } else {
+      this.selectedDealerId.set(dealerOrId.id);
+      this.selectedDealer.set(dealerOrId);
+    }
     this.stepValidationMessage.set(null);
+  }
+
+  @HostListener('document:mousedown', ['$event'])
+  onDocumentMouseDown(event: MouseEvent): void {
+    if (!this.productDropdownOpen()) {
+      return;
+    }
+    const container = this.productComboboxContainer?.nativeElement;
+    const target = event.target;
+    if (container && target instanceof Node && !container.contains(target)) {
+      this.productDropdownOpen.set(false);
+      this.activeProductOptionIndex.set(-1);
+    }
   }
 
   clearSelectedDealer(): void {
     this.selectedDealerId.set('');
+    this.selectedDealer.set(null);
+  }
+
+  onDealerSearchInput(value: string): void {
+    this.dealerSearchQuery.set(value);
+    const trimmed = value.trim();
+    const cacheKey = normalizeSearchCacheKey(trimmed);
+
+    if (trimmed.length === 0) {
+      if (this.lastResolvedDealerKey === '') {
+        this.dealerSearchRequests$.next({ kind: 'CANCEL' });
+        return;
+      }
+      // Restore initial 10 active dealers smoothly after debounce
+      this.dealerSearchRequests$.next({
+        kind: 'SEARCH',
+        query: '',
+        immediate: false,
+      });
+      return;
+    }
+
+    if (trimmed.length < TRACKER_SEARCH_MIN_CHARS) {
+      this.dealerSearchRequests$.next({ kind: 'CANCEL' });
+      return;
+    }
+
+    if (cacheKey === this.lastResolvedDealerKey) {
+      this.dealerSearchRequests$.next({ kind: 'CANCEL' });
+      return;
+    }
+
+    this.dealerSearchRequests$.next({
+      kind: 'SEARCH',
+      query: trimmed,
+      immediate: false,
+    });
+  }
+
+  onDealerSearchEnter(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.executeDealerSearch();
+  }
+
+  executeDealerSearch(): void {
+    const trimmed = this.dealerSearchQuery().trim();
+    this.dealerSearchRequests$.next({
+      kind: 'SEARCH',
+      query: trimmed,
+      immediate: true,
+    });
+  }
+
+  clearDealerSearchQuery(): void {
+    this.dealerSearchQuery.set('');
+    this.dealerSearchRequests$.next({
+      kind: 'SEARCH',
+      query: '',
+      immediate: true,
+    });
   }
 
   setItemInputMode(mode: LineItemInputMode): void {
@@ -2002,6 +2637,164 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
       invoiceNumber: prev.invoiceNumber,
       invoiceDate: prev.invoiceDate,
     });
+  }
+
+  useInvoiceGroupForEntry(group: InvoiceLineItemGroup): void {
+    this.manualItemForm.patchValue({
+      invoiceNumber: group.invoiceNumber,
+      invoiceDate: group.invoiceDates[0] ?? '',
+    });
+  }
+
+  onProductSearchFocus(): void {
+    if (this.productSearchExecuted()) {
+      this.productDropdownOpen.set(true);
+    }
+  }
+
+  onProductSearchInput(value: string): void {
+    this.productSearchQuery.set(value);
+    this.activeProductOptionIndex.set(-1);
+    const trimmed = value.trim();
+
+    if (!trimmed) {
+      this.productSearchRequests$.next({ kind: 'CANCEL' });
+      this.lastResolvedProductKey = null;
+      this.productDropdownOpen.set(false);
+      this.productSearchExecuted.set(false);
+      this.submittedProductSearchQuery.set('');
+      this.productSearchResults.set([]);
+      return;
+    }
+
+    if (trimmed.length < TRACKER_SEARCH_MIN_CHARS) {
+      this.productSearchRequests$.next({ kind: 'CANCEL' });
+      return;
+    }
+
+    const cacheKey = normalizeSearchCacheKey(trimmed);
+    if (cacheKey === this.lastResolvedProductKey && this.productSearchExecuted()) {
+      this.productSearchRequests$.next({ kind: 'CANCEL' });
+      this.productDropdownOpen.set(true);
+      return;
+    }
+
+    this.productSearchRequests$.next({
+      kind: 'SEARCH',
+      query: trimmed,
+      immediate: false,
+    });
+  }
+
+  onProductSearchKeydown(event: KeyboardEvent): void {
+    const results = this.productSearchResults();
+
+    if (event.key === 'ArrowDown') {
+      if (this.productSearchExecuted() && results.length > 0) {
+        event.preventDefault();
+        this.productDropdownOpen.set(true);
+        const nextIdx = Math.min(
+          results.length - 1,
+          this.activeProductOptionIndex() + 1,
+        );
+        this.activeProductOptionIndex.set(nextIdx);
+      }
+      return;
+    }
+
+    if (event.key === 'ArrowUp') {
+      if (this.productDropdownOpen() && results.length > 0) {
+        event.preventDefault();
+        const prevIdx = Math.max(0, this.activeProductOptionIndex() - 1);
+        this.activeProductOptionIndex.set(prevIdx);
+      }
+      return;
+    }
+
+    if (event.key === 'Escape') {
+      if (this.productDropdownOpen()) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.productDropdownOpen.set(false);
+        this.activeProductOptionIndex.set(-1);
+      }
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      const highlightedIdx = this.activeProductOptionIndex();
+      if (
+        this.productDropdownOpen() &&
+        highlightedIdx >= 0 &&
+        highlightedIdx < results.length
+      ) {
+        this.selectProductFromSearch(results[highlightedIdx]);
+        return;
+      }
+      this.executeProductSearch();
+    }
+  }
+
+  onProductSearchEnter(event: Event): void {
+    event.preventDefault();
+    event.stopPropagation();
+    this.executeProductSearch();
+  }
+
+  executeProductSearch(): void {
+    const query = this.productSearchQuery().trim();
+    if (!query) {
+      this.productSearchRequests$.next({ kind: 'CANCEL' });
+      this.lastResolvedProductKey = null;
+      this.productDropdownOpen.set(false);
+      this.productSearchExecuted.set(false);
+      this.submittedProductSearchQuery.set('');
+      this.productSearchResults.set([]);
+      this.manualLineError.set(
+        'Type a product code or name to search active products.',
+      );
+      return;
+    }
+
+    this.manualLineError.set(null);
+    this.productDropdownOpen.set(true);
+    this.productSearchRequests$.next({
+      kind: 'SEARCH',
+      query,
+      immediate: true,
+    });
+  }
+
+  clearProductSearchQuery(): void {
+    this.productSearchRequests$.next({ kind: 'CANCEL' });
+    this.lastResolvedProductKey = null;
+    this.productSearchQuery.set('');
+    this.submittedProductSearchQuery.set('');
+    this.productSearchResults.set([]);
+    this.productSearchExecuted.set(false);
+    this.productDropdownOpen.set(false);
+    this.activeProductOptionIndex.set(-1);
+  }
+
+  selectProductFromSearch(product: TrackerProductOptionDto): void {
+    this.productSearchRequests$.next({ kind: 'CANCEL' });
+    this.lastResolvedProductKey = null;
+    this.manualItemForm.controls.productId.setValue(product.id);
+    this.selectedManualProduct.set(product);
+    this.productSearchQuery.set('');
+    this.submittedProductSearchQuery.set('');
+    this.productSearchResults.set([]);
+    this.productSearchExecuted.set(false);
+    this.productDropdownOpen.set(false);
+    this.activeProductOptionIndex.set(-1);
+    this.manualLineError.set(null);
+  }
+
+  clearSelectedManualProduct(): void {
+    this.manualItemForm.controls.productId.setValue('');
+    this.selectedManualProduct.set(null);
   }
 
   onAddManualLineItem(): void {
@@ -2021,12 +2814,14 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const product = (this.options()?.products ?? []).find(
-      (p) => p.id === raw.productId,
-    );
+    const product =
+      this.selectedManualProduct()?.id === raw.productId
+        ? this.selectedManualProduct()
+        : (this.productSearchResults().find((p) => p.id === raw.productId) ??
+          null);
     if (!product) {
       this.manualLineError.set(
-        'Selected product was not found in active catalog.',
+        'Search and select an active product from your brand catalog.',
       );
       return;
     }
@@ -2061,6 +2856,14 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
       initScrapQty: 0,
       initDamagedQty: 0,
     });
+    this.selectedManualProduct.set(null);
+    this.lastResolvedProductKey = null;
+    this.productSearchQuery.set('');
+    this.submittedProductSearchQuery.set('');
+    this.productSearchResults.set([]);
+    this.productSearchExecuted.set(false);
+    this.productDropdownOpen.set(false);
+    this.activeProductOptionIndex.set(-1);
   }
 
   removeLineItem(localId: string): void {
@@ -2353,12 +3156,31 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
     this.globalError.set(null);
     this.stepValidationMessage.set(null);
 
+    this.dealerQueryCache.clear();
+    this.productQueryCache.clear();
+    this.lastResolvedDealerKey = null;
+    this.lastResolvedProductKey = null;
+
     this.currentStep.set(1);
     this.dealerSearchQuery.set('');
     this.selectedDealerId.set('');
+    this.selectedDealer.set(null);
+    this.dealerSearchRequests$.next({
+      kind: 'SEARCH',
+      query: '',
+      immediate: true,
+      bypassCache: true,
+    });
 
     this.itemInputMode.set('MANUAL');
+    this.productSearchRequests$.next({ kind: 'CANCEL' });
     this.productSearchQuery.set('');
+    this.submittedProductSearchQuery.set('');
+    this.productSearchResults.set([]);
+    this.productSearchExecuted.set(false);
+    this.productDropdownOpen.set(false);
+    this.activeProductOptionIndex.set(-1);
+    this.selectedManualProduct.set(null);
     this.lineItems.set([]);
     this.manualLineError.set(null);
     this.bulkRowErrors.set([]);
@@ -2436,17 +3258,168 @@ export class CreateReturnWizardComponent implements OnInit, OnDestroy {
     return null;
   }
 
+  private setupLiveSearchStreams(): void {
+    const dealerSub = this.dealerSearchRequests$
+      .pipe(
+        switchMap((req) => {
+          if (req.kind === 'CANCEL') {
+            this.searchingDealers.set(false);
+            return EMPTY;
+          }
+          const cacheKey = normalizeSearchCacheKey(req.query);
+          const delay$ = req.immediate
+            ? of(0)
+            : timer(TRACKER_SEARCH_DEBOUNCE_MS);
+          return delay$.pipe(
+            switchMap(() => {
+              if (!req.bypassCache && this.dealerQueryCache.has(cacheKey)) {
+                this.searchingDealers.set(false);
+                return of({
+                  cacheKey,
+                  dealers: this.dealerQueryCache.get(cacheKey) ?? [],
+                  fromCache: true,
+                });
+              }
+              this.searchingDealers.set(true);
+              return this.returnsApi
+                .searchDealers(req.query, TRACKER_DEALER_SEARCH_LIMIT)
+                .pipe(
+                  map((dealers) => ({ cacheKey, dealers, fromCache: false })),
+                  catchError((err) => {
+                    this.globalError.set(
+                      this.extractErrorMessage(
+                        err,
+                        'Failed to search active dealers.',
+                      ),
+                    );
+                    return of({
+                      cacheKey,
+                      dealers: [] as TrackerDealerOptionDto[],
+                      fromCache: true,
+                    });
+                  }),
+                  finalize(() => {
+                    this.searchingDealers.set(false);
+                  }),
+                );
+            }),
+          );
+        }),
+      )
+      .subscribe(({ cacheKey, dealers, fromCache }) => {
+        if (!fromCache) {
+          this.writeBoundedCache(this.dealerQueryCache, cacheKey, dealers);
+        }
+        this.lastResolvedDealerKey = cacheKey;
+        this.dealerOptions.set(dealers);
+      });
+
+    const productSub = this.productSearchRequests$
+      .pipe(
+        switchMap((req) => {
+          if (req.kind === 'CANCEL') {
+            this.searchingProducts.set(false);
+            return EMPTY;
+          }
+          const cacheKey = normalizeSearchCacheKey(req.query);
+          const delay$ = req.immediate
+            ? of(0)
+            : timer(TRACKER_SEARCH_DEBOUNCE_MS);
+          return delay$.pipe(
+            switchMap(() => {
+              this.manualLineError.set(null);
+              if (!req.bypassCache && this.productQueryCache.has(cacheKey)) {
+                this.searchingProducts.set(false);
+                return of({
+                  cacheKey,
+                  query: req.query,
+                  results: this.productQueryCache.get(cacheKey) ?? [],
+                  fromCache: true,
+                });
+              }
+              this.searchingProducts.set(true);
+              return this.returnsApi
+                .searchProducts(req.query, TRACKER_PRODUCT_SEARCH_LIMIT)
+                .pipe(
+                  map((results) => ({
+                    cacheKey,
+                    query: req.query,
+                    results,
+                    fromCache: false,
+                  })),
+                  catchError((err) => {
+                    this.manualLineError.set(
+                      this.extractErrorMessage(
+                        err,
+                        'Failed to search active products.',
+                      ),
+                    );
+                    return of({
+                      cacheKey,
+                      query: req.query,
+                      results: [] as TrackerProductOptionDto[],
+                      fromCache: true,
+                    });
+                  }),
+                  finalize(() => {
+                    this.searchingProducts.set(false);
+                  }),
+                );
+            }),
+          );
+        }),
+      )
+      .subscribe(({ cacheKey, query, results, fromCache }) => {
+        if (!fromCache) {
+          this.writeBoundedCache(this.productQueryCache, cacheKey, results);
+        }
+        this.lastResolvedProductKey = cacheKey;
+        this.submittedProductSearchQuery.set(query);
+        this.productSearchResults.set(results);
+        this.productSearchExecuted.set(true);
+        this.productDropdownOpen.set(true);
+        this.activeProductOptionIndex.set(-1);
+      });
+
+    this.subscriptions.add(dealerSub);
+    this.subscriptions.add(productSub);
+  }
+
+  private writeBoundedCache<T>(
+    cache: Map<string, T>,
+    key: string,
+    value: T,
+  ): void {
+    if (cache.has(key)) {
+      cache.delete(key);
+    } else if (cache.size >= MAX_SESSION_SEARCH_CACHE_ENTRIES) {
+      const oldestKey = cache.keys().next().value;
+      if (typeof oldestKey === 'string') {
+        cache.delete(oldestKey);
+      }
+    }
+    cache.set(key, value);
+  }
+
   private async loadCreateOptions(): Promise<void> {
     this.loadingOptions.set(true);
     this.globalError.set(null);
     try {
-      const res = await firstValueFrom(this.returnsApi.getCreateOptions());
-      this.options.set(res);
+      const [opts, initialDealers] = await Promise.all([
+        firstValueFrom(this.returnsApi.getCreateOptions()),
+        firstValueFrom(
+          this.returnsApi.searchDealers('', TRACKER_DEALER_SEARCH_LIMIT),
+        ),
+      ]);
+      this.options.set(opts);
+      this.writeBoundedCache(this.dealerQueryCache, '', initialDealers);
+      this.lastResolvedDealerKey = '';
+      this.dealerOptions.set(initialDealers);
     } catch (err) {
       this.globalError.set(
         this.extractErrorMessage(
           err,
-          'Unable to load active dealers, products, and return metadata.',
+          'Unable to load return metadata and active dealers.',
         ),
       );
     } finally {

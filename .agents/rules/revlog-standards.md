@@ -29,6 +29,7 @@ description: Mandatory engineering, security, UI, governance, and testing standa
    - Every endpoint must use a strongly typed DTO validated by the global `ValidationPipe` (`whitelist: true`, `forbidNonWhitelisted: true`, `transform: true`), with Zod startup env validation.
    - Forward the caller's Supabase JWT (`Authorization: Bearer <JWT>`) to enforce PostgreSQL RLS; never use `SUPABASE_SERVICE_ROLE_KEY` in user-facing routes (LP-01).
    - Keep NestJS Vercel-serverless compatible (no local disk writes, no in-memory cron jobs).
+   - **High-Scale Master Data Lookups (100K+ Rows Safe):** Never return unbounded `products` or `dealers` arrays in bootstrap/options endpoints (such as `/api/v1/tracker/create-options`) or load entire master tables into memory during bulk validation. Always query `dealers` and `products` on-demand via indexed/paginated search endpoints (`800ms` debounced frontend search with query deduplication/caching and stale-while-revalidate rendering so results never unmount or cause layout shifts) or batched code/ID lookups (`lower(code) = ANY(...)`).
    - Return `409 Conflict` on any attempt to mutate a `CLOSED` or `REJECTED` return ticket.
    - Wrap all responses in `{ success: true, data, meta? }`.
 
