@@ -19,8 +19,8 @@ import { AuthService } from '../../core/services/auth.service';
             </h1>
             <p class="mt-1.5 max-w-2xl text-body-md text-secondary">
               Core Google OAuth, tenant-isolated PostgreSQL RLS, onboarding governance,
-              and the Precision Operations design system are active. Master data and Live
-              DOA configuration unlock in Steps 3–4.
+              UUID-linked Master Data, Live DOA Matrix evaluation, and Configurable Stage
+              TAT settings are active.
             </p>
           </div>
         </div>

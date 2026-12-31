@@ -64,11 +64,8 @@ Each step delivers a vertical, runnable increment of RevLog 2.0 while closing ma
 | :---- | :---- | :---- | :---- | :---- |
 | **Step 1** | Monorepo, Theme, PWA Shell, Core Auth & RLS | Running Angular \+ NestJS monorepo, Light/Dark theme toggle, Google Sign-In, JWT-forwarded RLS, /admin & /tracker shells. | LP-01, LP-03, LP-04, LP-12, LP-13 | Gemini 4 Carbon |
 | **Step 2** | Super Admin Governance, Brand Onboarding & User Roles | Brand registration, Super Admin Approve/Reject/Hold \+ Allowlist \+ Read-Only Brand Switcher, Business User self-onboarding & multi-role approval. | Governance & RBAC | Gemini 4 Carbon |
-| **Step 2A** | Stitch MCP Design System, Orchestration Sync & UI Alignment | `docs/design/DESIGN_SYSTEM.md` token & route mapping, synced orchestration rules/skill, Stitch Light/Dark `theme.css` \+ shared primitives, Step 1–2 screen polish. | Visual & WCAG AA Parity | Gemini 4 Neon |
-| **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update, Dealers CRUD, Multi-Region Transporters CRUD. | Master Data Core | Gemini 4 Neon |
-| **Step 3A** | Metadata Governance Upgrade, UUID FKs, `GENERAL` Role & Excel Dropdowns | 9 metadata groups \+ aliases/descriptions, canonical duplicate blocking, `409` delete protection, UUID-linked Master Data, `exceljs` dropdown templates, default `GENERAL` role. | Referential & Role Integrity | Gemini 4 Carbon |
-| **Step 3B** | Master Data Schema Upgrade, Co-Brand Admin, `user_roles` Consolidation & Atomic Bulk Dump | `products.code`/`price`/`description`/`status`, unique brand `code`/`email`/`phone`, `user_brand_memberships.roles TEXT[]` \+ Co-Brand Admin, atomic all-or-nothing Bulk Upload & Dump. | LP-08 Schema & Atomic Bulk | Gemini 4 Carbon |
-| **Step 4** | Live DOA Matrix & Stage TAT Settings | DOA Matrix builder with slab-overlap validation, optional sub-reason, live sequential evaluator \+ unit tests, per-stage TAT & escalation interval settings. | LP-05, LP-06 | Gemini 4 Carbon |
+| **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update (no pricing), Dealers CRUD, Multi-Region Transporters CRUD. | LP-08 (Pricing removed) | Gemini 4 Neon |
+| **Step 4** | Live DOA Matrix & Stage TAT Settings | UUID-linked DOA Matrix builder (`RETURN_VALUE` slabs, 4-tier specificity, exact-tuple duplicate block, Brand Owner fallback, Live DOA Simulator) \+ per-stage TAT & ETA-gated `IN_TRANSIT` settings. | LP-05, LP-06 | Gemini 4 Carbon |
 | **Step 5** | Tracker Return Creation Wizard, Bulk Items & Uploads | iPad-first step-by-step Return Wizard, multi-invoice/product entry, Excel bulk item validation, image compression, signed Storage uploads, Direct-to-Warehouse bypass. | LP-07, LP-08, LP-09 | Gemini 4 Neon |
 | **Step 6** | Operational Dashboard, Search, TAT Filters & Audit Timeline | Minimal operational dashboard with stage KPI counts, drill-down, Return ID/Dealer search, Date/Value/Stage/In-charge/TAT filters, Ticket Detail & Activity Log. | Read-Only Super Admin Verified | Gemini 4 Neon |
 | **Step 7** | Live DOA Approvals & Isolated Multi-Brand Transporter Portal | Approve/Reject/Re-assign workflow, region-based transporter auto/manual assignment (with zero-region guard), isolated multi-brand Transporter pickup & docket flow. | LP-02, LP-10 | Gemini 4 Carbon |
@@ -478,43 +475,170 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 
 ### **Step 4: Live DOA Matrix Builder, Stage TAT Settings & Sequential Evaluation Engine**
 
-> * **Recommended AI Pro Model:** Gemini 4 Carbon  
-> * **Skill to Invoke:** build-vertical-slice  
-> * **Inputs / Documents to Attach:**  
-  * docs/brd/RevLog 2.0 \- Business Requirements Document (BRD).md (Focus: FR-008, FR-022, Section 10 Rules 1 & 2\)  
-  * docs/architecture/technical\_architecture\_and\_db.md  
-  * docs/architecture/loopholes\_and\_fixes\_register.md (Focus: LP-05, LP-06)  
+**Inputs / Documents to Attach:**
+
+* `GEMINI.md`  
+* `.agents/rules/revlog-standards.md`  
+* `docs/brd/RevLog 2.0 - Business Requirements Document (BRD).md` *(Focus: FR-008, FR-022, Section 10 Rules 1 & 2\)*  
+* `docs/architecture/technical_architecture_and_db.md`  
+* `docs/architecture/loopholes_and_fixes_register.md` *(Focus: LP-05, LP-06)*  
+* `docs/design/DESIGN_SYSTEM.md`  
+* `docs/playbook/RevLog_2.0_10_Step_Playbook.md`  
 > * **Loopholes Addressed:** LP-05, LP-06
 
 **Antigravity Prompt (Copy & Paste):**
 
-``Using the `build-vertical-slice` skill, implement **Step 4 (Live DOA Matrix Engine & Configurable Stage TAT Settings)**.``
+``Using the `build-vertical-slice` skill and following `.agents/rules/revlog-standards.md`, `GEMINI.md`, and `docs/design/DESIGN_SYSTEM.md`, implement **Step 4 (Live DOA Matrix Engine & Configurable Stage TAT Settings)** aligned with our Step 3A/3B UUID metadata architecture and Co-Brand Admin RBAC.``
 
-``1. **Database Migration (`supabase/migrations/*_step4_doa_and_tat_settings.sql`):**``  
-   ``- Create `doa_rules` (`brand_id`, `region`, `return_type`, `return_reason`, `return_sub_reason` nullable, `min_value NUMERIC(12,2)`, `max_value NUMERIC(12,2)` nullable, `approver_sequence UUID[] NOT NULL`, `updated_at`, CHECK `max_value IS NULL OR max_value > min_value`). Add composite index on `(brand_id, region, return_type, return_reason)`.``  
-   ``- Create `stage_tat_settings` (`id`, `brand_id`, `stage` CHECK IN `'APPROVAL'`, `'TRANSPORT_ASSIGN'`, `'PICKUP_PENDING'`, `'IN_TRANSIT'`, `'WAREHOUSE_RECEIPT'`, `'INSPECTION'`, `'CLOSURE_TYPE_PENDING'`, `'CLOSURE_SETTLEMENT'`, `threshold_hours INT NOT NULL CHECK (threshold_hours > 0)`, `escalation_interval_hours INT NOT NULL CHECK (escalation_interval_hours > 0)`, `escalate_after_eta_only BOOLEAN NOT NULL DEFAULT false`, `updated_at`, UNIQUE `(brand_id, stage)`).``  
-   `- Apply brand-isolated RLS policies (Super Admin Read-Only).`
+``### 1. Database Migration (`supabase/migrations/*_step4_doa_and_tat_settings.sql`)``
 
-``2. **NestJS Live DOA Engine (`apps/api/src/modules/doa/`):**``  
-   ``- **CRUD + Overlap Prevention (LP-05):** Before creating/updating a DOA rule, check for overlapping `[min_value, max_value]` slabs for the exact `(brand_id, region, return_type, return_reason, COALESCE(return_sub_reason, ''))` tuple. Reject overlapping slabs with `400 Bad Request` explaining the conflicting rule.``  
-   ``- **`DoaService.resolveNextApprover(ticketContext, completedApproverIds)` (LP-05, LP-06):**``  
-     ``- Query live `doa_rules` matching `brand_id`, `region`, `return_type`, `return_reason`, value slab (`min_value <= initial_value` and `(max_value IS NULL OR initial_value < max_value)`), and exact `return_sub_reason` match OR fallback to `return_sub_reason IS NULL` when no sub-reason exists.``  
-     ``- Skip any `user_id` already present in `completedApproverIds` (deterministic mid-flight edit handling — LP-06).``  
-     ``- If zero rules match, fall back deterministically to the Brand Admin (`fallbackToBrandAdmin: true`) so tickets never stall in limbo (LP-05).``  
-     ``- Include `validateReassignment(currentHistory, targetUserId)` that blocks cyclic re-assignments (A -> B -> A) and self-reassignment.``  
-   ``- **Stage TAT Settings API (`/api/v1/admin/tat-settings`):** GET (returns defaults if not yet customized, with `IN_TRANSIT` defaulting `escalate_after_eta_only = true`) and PUT bulk update for all stages.``
+``- **Create `doa_rules` (Metadata UUID Foreign Keys — Ticket-Level Parameters Only):**``
 
-``3. **Angular Admin UI (`/admin/doa` & `/admin/settings/tat`):**``  
-   ``- **DOA Matrix Builder:** Cascading dropdowns from live Metadata (Region, Return Type, Return Reason, optional Sub-Reason), Min/Max Value slab inputs, and an ordered drag/reorderable list of `n` Business User approvers. Include a "Test / Simulate DOA Match" drawer where Admin can input sample parameters and preview the resolved approver chain.``  
-   ``- **Stage TAT Settings UI:** Clean table allowing Brand Admin to configure `Threshold (Hours)` and `Escalation Repeat Interval (Hours)` for each stage, with `IN_TRANSIT` displaying a clear note: "Escalates only after Transporter's Estimated Delivery Date passes."``
+  `` - `id UUID PRIMARY KEY DEFAULT gen_random_uuid()` ``
 
-``4. **Tests:** Achieve 90%+ Jest coverage on `DoaService` (exact match, optional sub-reason match, slab boundaries, overlap rejection, mid-flight sequence edit, zero-match fallback, cycle prevention). Mark LP-05 and LP-06 as `[FIXED]`.``
+  `` - `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE` ``
+
+  `` - `region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+  `` - `return_type_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+  `` - `return_reason_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+  ``- `return_sub_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` *(nullable — NULL means "Any / No Sub-Reason")*``
+
+  ``- `purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` *(nullable — NULL means "Any")*``
+
+  ``- `return_value_slab_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT` *(references active `RETURN_VALUE` metadata item)*``
+
+  ``- `approver_sequence UUID[] NOT NULL CHECK (cardinality(approver_sequence) >= 1)` *(ordered `app_users.id` array, 1..n)*``
+
+  `` - `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()` ``
+
+  ``- Add composite lookup index on `(brand_id, region_id, return_type_id, return_reason_id, return_value_slab_id)`.``
+
+  ``- Add unique index `uq_doa_rules_tuple` on `(brand_id, region_id, return_type_id, return_reason_id, COALESCE(return_sub_reason_id, '00000000-0000-0000-0000-000000000000'::uuid), COALESCE(purchase_duration_id, '00000000-0000-0000-0000-000000000000'::uuid), return_value_slab_id)` to prevent exact duplicate rules (LP-05).``
+
+``- **Create `stage_tat_settings`:**``
+
+  `` - `id UUID PRIMARY KEY DEFAULT gen_random_uuid()` ``
+
+  `` - `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE` ``
+
+  `` - `stage TEXT NOT NULL CHECK (stage IN ('APPROVAL', 'TRANSPORT_ASSIGN', 'PICKUP_PENDING', 'IN_TRANSIT', 'WAREHOUSE_RECEIPT', 'INSPECTION', 'CLOSURE_TYPE_PENDING', 'CLOSURE_SETTLEMENT'))` ``
+
+  `` - `threshold_hours INT NOT NULL CHECK (threshold_hours > 0)` ``
+
+  `` - `escalation_interval_hours INT NOT NULL CHECK (escalation_interval_hours > 0)` ``
+
+  `` - `escalate_after_eta_only BOOLEAN NOT NULL DEFAULT false` ``
+
+  `` - `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()` ``
+
+  `` - `UNIQUE (brand_id, stage)` ``
+
+``- **RLS Policies:** Enable strict brand-isolated RLS on both tables: Brand Admins (including Step 3B Co-Brand Admins where `user_brand_memberships.is_brand_admin = true AND status = 'APPROVED'`) get full CRUD; approved internal Business Users get `SELECT`; Super Admins get strict `SELECT`-only access.``
+
+`---`
+
+``### 2. Shared Types (`packages/shared-types/`)``
+
+``- Add DTOs and interfaces for `DoaRuleDto`, `CreateDoaRuleDto`, `UpdateDoaRuleDto`, `SimulateDoaDto`, `SimulateDoaResultDto`, `EligibleApproverDto`, `StageTatSettingDto`, and `BulkUpdateStageTatDto`.``
+
+`---`
+
+``### 3. NestJS Live DOA Engine & Stage TAT Settings (`apps/api/src/modules/doa/`)``
+
+``- **Metadata Delete-Protection Registration:** Register `doa_rules` (`region_id`, `return_type_id`, `return_reason_id`, `return_sub_reason_id`, `purchase_duration_id`, `return_value_slab_id`) in the Step 3A metadata delete-protection service so deleting any metadata item referenced by a DOA rule throws `409 Conflict` with `"There are records found or linked to this metadata so it cannot be deleted"`.``
+
+``- **Eligible Approvers Endpoint (`GET /api/v1/admin/doa/approvers`):**``
+
+  ``- Return only approved users in the active brand where `'APPROVER' = ANY(user_brand_memberships.roles)` OR `user_brand_memberships.is_brand_admin = true` (never include `GENERAL`-only users or external `TRANSPORTER`s).``
+
+``- **DOA Rules CRUD (`/api/v1/admin/doa`):**``
+
+  ``- Validate every metadata UUID belongs to the brand and matches its expected `meta_key` (including parent-child validity for `return_type_id -> return_reason_id -> return_sub_reason_id`).``
+
+  ``- Validate every `user_id` in `approver_sequence` is an eligible approver in the brand and block duplicate `user_id`s within the same sequence.``
+
+  ``- Catch duplicate rule tuples (`uq_doa_rules_tuple`) and return `400 Bad Request` identifying the conflicting rule (LP-05).``
+
+``- **Live Sequential Evaluator — `DoaService.resolveNextApprover(ticketContext, completedApproverIds)` (LP-05, LP-06):**``
+
+  ``- Inputs: `brandId`, `regionId`, `returnTypeId`, `returnReasonId`, optional `returnSubReasonId`, optional `purchaseDurationId`, and numeric `initialValue`.``
+
+  ``- **Step A (Slab Resolution):** Look up the brand's active `RETURN_VALUE` metadata item where `meta.min_value <= initialValue` AND `(meta.max_value IS NULL OR initialValue < meta.max_value)`.``
+
+  ``- **Step B (Specificity Precedence):** Query live `doa_rules` matching `brand_id`, `region_id`, `return_type_id`, `return_reason_id`, `return_value_slab_id`, and where `(return_sub_reason_id = ticket.returnSubReasonId OR return_sub_reason_id IS NULL)` and `(purchase_duration_id = ticket.purchaseDurationId OR purchase_duration_id IS NULL)`. Pick the **most specific match** using deterministic priority:``
+
+    ``1. Exact `return_sub_reason_id` + Exact `purchase_duration_id` (score 3)``
+
+    ``2. Exact `return_sub_reason_id` + `purchase_duration_id IS NULL` (score 2)``
+
+    ``3. `return_sub_reason_id IS NULL` + Exact `purchase_duration_id` (score 1)``
+
+    ``4. Both `NULL` (score 0)``
+
+  ``- **Step C (Mid-Flight Edit Safety — LP-06):** Iterate the matched rule's live `approver_sequence`, skip any `user_id` already in `completedApproverIds`, and return the next unapproved `user_id` (or `completed: true` if all are done).``
+
+  ``- **Step D (Zero-Match Fallback — LP-05):** If no `RETURN_VALUE` slab matches OR no `doa_rules` match, resolve deterministically to the **original Brand Owner** (`brands.owner_email` -> `app_users.id`) with `fallbackToBrandAdmin: true` so tickets never stall in limbo.``
+
+``- **Re-assignment Guard — `DoaService.validateReassignment(currentHistory, targetUserId)` (LP-05):**``
+
+  ``- Block self-reassignment and cyclic re-assignments (`A -> B -> A`), and verify `targetUserId` is an approved internal user in the same brand.``
+
+``- **Simulation Endpoint (`POST /api/v1/admin/doa/simulate`):**``
+
+  ``- Accepts sample ticket parameters + numeric `initialValue` (and optional `completedApproverIds`) and returns: matched `RETURN_VALUE` slab label/range, matched rule ID (or `fallbackToBrandAdmin: true`), specificity tier, and full ordered approver list (names/emails).``
+
+``- **Stage TAT Settings API (`/api/v1/admin/tat-settings`):**``
+
+  ``- `GET`: Returns all 8 stages for the brand (with sensible defaults if not yet saved, ensuring `IN_TRANSIT` defaults `escalate_after_eta_only = true`).``
+
+  ``- `PUT`: Bulk upserts all 8 stages with DTO validation (`threshold_hours > 0`, `escalation_interval_hours > 0`).``
+
+``- Apply `SupabaseAuthGuard`, `TenantGuard`, `RolesGuard`, and `ReadOnlySuperAdminGuard` on all routes.``
+
+`---`
+
+``### 4. Angular Admin UI (`/admin/doa` & `/admin/settings/tat`)``
+
+``Follow `docs/design/DESIGN_SYSTEM.md` (Stitch tokens, zero hardcoded hex colors, standalone components, Signals, `@if`/`@for`, `ChangeDetectionStrategy.OnPush`):``
+
+``- **DOA Matrix Builder (`/admin/doa`):**``
+
+  ``- Display each brand's custom **Group Aliases** (from Step 3A `metadata_group_settings`) as field and column labels (e.g., `"Belt"` if `REGION` is aliased).``
+
+  ``- Table of configured DOA rules showing resolved metadata labels, `RETURN_VALUE` slab range, and ordered approver chips (`1 → 2 → ... → n`).``
+
+  ``- Create/Edit modal with cascading dropdowns (`Return Type` -> `Return Reason` -> optional `Sub-Reason` with "Any"), `Region`, optional `Purchase Duration` (with "Any"), `Return Value` slab dropdown (showing label + min–max range), and an ordered reorderable (move up/down or drag) list of `1..n` eligible approvers.``
+
+  ``- **"Test / Simulate DOA Match" Drawer:** Form to input sample parameters + numeric Return Value and preview the matched `RETURN_VALUE` slab, matched rule (or Brand Owner fallback badge), and resolved approver chain.``
+
+``- **Stage TAT Settings (`/admin/settings/tat`):**``
+
+  ``- Clean table for all 8 stages with `Threshold (Hours)` and `Escalation Repeat Interval (Hours)` numeric inputs.``
+
+  ``- For `IN_TRANSIT`, display an explicit helper note: *"Escalates only after Transporter's Estimated Delivery Date passes."* with the `escalate_after_eta_only` toggle defaulting ON.``
+
+`- Ensure all Add/Edit/Delete/Save controls are automatically disabled/hidden when Super Admin is in Read-Only mode.`
+
+`---`
+
+`### 5. Tests, Documentation Sync & Quality Gates`
+
+``- **Jest (`apps/api`):** Achieve **90%+ coverage on `DoaService`** covering: `RETURN_VALUE` slab boundary matching, specificity precedence (4 tiers), exact duplicate rule rejection (`400`), mid-flight sequence edit skipping (`LP-06`), zero-match fallback to original Brand Owner (`LP-05`), cyclic/self re-assignment blocking, metadata delete protection blocking deletion of a metadata item linked to `doa_rules` (`409`), and Stage TAT Settings CRUD.``
+
+``- **Vitest (`apps/web`):** Unit tests for DOA cascading form validators, approver sequence reordering, simulator result rendering, and TAT settings validation.``
+
+``- Update `docs/architecture/loopholes_and_fixes_register.md` to mark **LP-05** and **LP-06** as `[FIXED]`, and update Step 4 in `docs/playbook/RevLog_2.0_10_Step_Playbook.md` to match this UUID-based spec.``
+
+``- Run `npm run lint`, `npm run typecheck`, and `npm run test` — fix all errors before finishing.``
 
 **Step 4 Verification Checklist (Before Proceeding):**
 
-> * Create 2 DOA rules (e.g., 0–15,000 with 1 approver; 15,000–unbounded with 2 approvers). Try creating an overlapping rule (10,000–20,000) and verify it is rejected.  
-> * Use the built-in **Simulate DOA Match** tool to test values with and without sub-reasons, plus a zero-match fallback to Brand Admin.  
-> * Configure per-stage TAT thresholds (e.g., Approval \= 12h, Inspection \= 6h, Escalation Interval \= 4h) and verify they persist across page refresh.
+> * Create 2 DOA rules mapped to active `RETURN_VALUE` metadata slabs (e.g., `Up to 50K` with 1 approver; `50K to 1L` with 2 ordered approvers). Try creating an exact duplicate rule tuple and verify it is rejected with `400 Bad Request`; try deleting a linked `RETURN_VALUE` or `REGION` metadata item and verify it is blocked with `409 Conflict`.  
+> * Use the built-in **Simulate DOA Match** drawer to test 4-tier specificity (with and without optional sub-reason / purchase duration), mid-flight already-approved skips (`LP-06`), and zero-match fallback to the original Brand Owner (`LP-05`).  
+> * Configure per-stage TAT thresholds at `/admin/settings/tat` (e.g., Approval = 12h, Inspection = 6h, `IN_TRANSIT` ETA-only gate ON) and verify they persist across page refresh.
 
 ### **Step 5: RevLog Tracker — iPad-First Return Creation Wizard, Bulk Item Upload & Compressed Attachments**
 
@@ -533,23 +657,23 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 
 ``1. **Database Migration (`supabase/migrations/*_step5_return_tickets_core.sql`):**``  
    ``- Create `return_tickets` (exact columns from architecture doc; `initial_value NUMERIC(12,2) NOT NULL`, `final_closed_value`, generated `value_variance`, `is_direct_to_warehouse`, `is_incomplete_return`, `current_stage`, `assigned_user_id`, `assigned_transporter_id`, `last_activity_at`, `created_at`, `closed_at`).``  
-   ``- Create `return_line_items` (nullable `invoice_number`, nullable `invoice_date`, `product_code`, `unit_price_snapshot NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_price_snapshot >= 0)`, `is_excess_item BOOLEAN DEFAULT false`, `init_*_qty`, `insp_*_qty`, strict `CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty)` and `CHECK (insp_total_qty IS NULL OR insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty)` — LP-07, LP-08).``  
+   ``- Create `return_line_items` (nullable `invoice_number`, nullable `invoice_date`, `product_sku`, `is_excess_item BOOLEAN DEFAULT false`, `init_*_qty`, `insp_*_qty`, strict `CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty)` and `CHECK (insp_total_qty IS NULL OR insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty)` — LP-07). **No `unit_price_snapshot` column.**``  
    ``- Create `ticket_attachments` (`id`, `ticket_id`, `brand_id`, `stage`, `file_name`, `file_type`, `file_size_bytes CHECK <= 5242880`, `storage_path`, `uploaded_by`, `created_at`).``  
    ``- Create `ticket_stage_history` and `ticket_activity_logs` with composite indexes.``  
    ``- Create Supabase Storage bucket `revlog-attachments` (private) with brand-scoped RLS.``
 
 ``2. **NestJS API (`apps/api/src/modules/returns/` & `storage/`):**``  
    ``- `POST /api/v1/tracker/storage/signed-upload-url`: Validates `fileSize <= 5 MB` and `existingStageCount < 5`; returns signed upload URL for `{brand_id}/{ticket_id}/{stage}/{uuid}-{filename}`.``  
-   ``- `POST /api/v1/tracker/returns`: Validates all `product_code` entries belong to user's brand with `status = true`, freezes `unit_price_snapshot = product.price` on each line item, validates `ok + scrap + damaged == total` per item, validates `initial_value >= 0` (pre-filled from `SUM(product.price * qty)` on frontend and editable by Initiator — LP-08), generates sequential `return_code` (e.g., `RL-2026-0001`).``  
+   ``- `POST /api/v1/tracker/returns`: Validates all SKUs belong to user's brand, validates `ok + scrap + damaged == total` per item, validates manual `initial_value >= 0`, generates sequential `return_code` (e.g., `RL-2026-0001`).``  
      ``- **Normal Flow:** Calls `DoaService.resolveNextApprover()` to set `current_stage = 'APPROVAL'` and `assigned_user_id = firstApprover`, creates initial `ticket_stage_history` and `ticket_activity_logs` (`CREATED`).``  
      ``- **Direct-to-Warehouse Bypass (LP-09):** When `is_direct_to_warehouse = true`, auto-copy `init_*_qty` into `insp_*_qty` on all line items, set `current_stage = 'CLOSURE_TYPE_PENDING'`, assign to Brand Admin, and log automated system entry in `ticket_activity_logs`.``  
-   ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parses uploaded `.xlsx` template (`Invoice Number`, `Invoice Date`, `Product Code`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty`), validates active (`status = true`) `products.code` against brand catalog and quantity equality, returns structured valid rows (with `price`) + row-level error details.``
+   ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parses uploaded `.xlsx` template (`Invoice Number`, `Invoice Date`, `Product SKU`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty`), validates SKUs against brand catalog and quantity equality, returns structured valid rows + row-level error details.``
 
 ``3. **Angular iPad-First Return Creation Wizard (`apps/web/src/app/features/tracker/create-return/`):**``  
    ``- Clean 5-step guided wizard (one focused section per screen, large `>= 44px` touch targets, `ChangeDetectionStrategy.OnPush`, Signals):``  
      `1. **Select Dealer** (searchable brand dealers; displays auto-pulled Region).`  
-     ``2. **Invoices & Products** (filter only `status = true` products; toggle between Manual Multi-Invoice/Multi-Product entry with live OK+Scrap+Damaged==Total validation OR Bulk Excel upload with downloadable template and inline red error highlighting).``  
-     ``3. **Return Value & Classification** (Auto-calculated reference `initial_value = SUM(product.price * qty)` pre-filled and manually editable by Initiator before submission, cascading Return Type -> Return Reason -> Optional Sub-Reason + optional `PURCHASE_DURATION` from brand Metadata UUIDs, free-text Description).``  
+     `2. **Invoices & Products** (toggle between Manual Multi-Invoice/Multi-Product entry with live OK+Scrap+Damaged==Total validation OR Bulk Excel upload with downloadable template and inline red error highlighting).`  
+     `3. **Return Value & Classification** (Manual Return Value input, cascading Return Type -> Return Reason -> Optional Sub-Reason from brand Metadata, free-text Description).`  
      ``4. **Attachments** (up to 5 files, `<= 5 MB` each; compress images on frontend with `browser-image-compression` before uploading; in-app image/PDF preview + limit warnings).``  
      `5. **Review & Submit** (summary card + "This return is directly received at warehouse" checkbox).`
 

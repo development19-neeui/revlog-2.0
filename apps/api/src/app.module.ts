@@ -12,6 +12,7 @@ import { validateEnv } from './config/env.schema';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BrandUsersModule } from './modules/brand-users/brand-users.module';
+import { DoaModule } from './modules/doa/doa.module';
 import { HealthController } from './modules/health/health.controller';
 import { MasterDataModule } from './modules/master-data/master-data.module';
 import { OnboardingModule } from './modules/onboarding/onboarding.module';
@@ -30,6 +31,7 @@ import { SuperAdminModule } from './modules/super-admin/super-admin.module';
     SuperAdminModule,
     BrandUsersModule,
     MasterDataModule,
+    DoaModule,
   ],
   controllers: [HealthController],
   providers: [
