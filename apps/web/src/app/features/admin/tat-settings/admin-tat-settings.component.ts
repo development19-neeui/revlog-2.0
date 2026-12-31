@@ -14,7 +14,6 @@ import {
   ReactiveFormsModule,
   Validators,
 } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import {
   DEFAULT_STAGE_TAT_SETTINGS,
   TAT_STAGE_LABELS,
@@ -38,14 +37,14 @@ const FALLBACK_TAT_STAGES: readonly TatStage[] = [
 ];
 
 const FALLBACK_TAT_LABELS: Record<TatStage, string> = {
-  APPROVAL: 'Stage 2 — Sequential DOA Approval',
-  TRANSPORT_ASSIGN: 'Stage 3a — Transporter Assignment',
-  PICKUP_PENDING: 'Stage 3b — Pickup & Docket Pending',
-  IN_TRANSIT: 'Stage 3c — In-Transit to Warehouse',
-  WAREHOUSE_RECEIPT: 'Stage 4 — Warehouse Box Receipt',
-  INSPECTION: 'Stage 5 — Item-Level Inspection',
-  CLOSURE_TYPE_PENDING: 'Stage 6a — Closure Type Selection',
-  CLOSURE_SETTLEMENT: 'Stage 6b — Financial / Warranty Settlement',
+  APPROVAL: 'Approval',
+  TRANSPORT_ASSIGN: 'Transporter Assignment',
+  PICKUP_PENDING: 'Pickup Pending',
+  IN_TRANSIT: 'In Transit',
+  WAREHOUSE_RECEIPT: 'Warehouse Receipt',
+  INSPECTION: 'Inspection',
+  CLOSURE_TYPE_PENDING: 'Closure Type Selection',
+  CLOSURE_SETTLEMENT: 'Closure Settlement',
 };
 
 const FALLBACK_TAT_DEFAULTS: Record<
@@ -150,56 +149,46 @@ export function createStageTatRowForm(
   });
 }
 
+export function isStageTatRowDirty(
+  current: {
+    thresholdHours: number;
+    escalationIntervalHours: number;
+    escalateAfterEtaOnly: boolean;
+  },
+  saved:
+    | Pick<
+        StageTatSettingDto,
+        'thresholdHours' | 'escalationIntervalHours' | 'escalateAfterEtaOnly'
+      >
+    | undefined,
+): boolean {
+  if (!saved) {
+    return false;
+  }
+  return (
+    Number(current.thresholdHours) !== Number(saved.thresholdHours) ||
+    Number(current.escalationIntervalHours) !==
+      Number(saved.escalationIntervalHours) ||
+    Boolean(current.escalateAfterEtaOnly) !== Boolean(saved.escalateAfterEtaOnly)
+  );
+}
+
 @Component({
   selector: 'app-admin-tat-settings',
   standalone: true,
-  imports: [DatePipe, ReactiveFormsModule, RouterLink],
+  imports: [DatePipe, ReactiveFormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 class="font-display text-headline-lg text-primary">
-            Stage TAT & Escalation Settings
-          </h1>
-          <p class="mt-1 max-w-3xl text-body-md text-secondary">
-            Configure per-stage Turnaround Time (TAT) inactivity thresholds and
-            automated repeat escalation intervals for this brand (LP-11).
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2.5">
-          <a routerLink="/admin/doa" class="rl-btn-secondary px-4 text-label-sm">
-            <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
-              rule
-            </span>
-            <span>Back to DOA Matrix</span>
-          </a>
-
-          @if (!authService.isReadOnlyBrandView()) {
-            <button
-              type="button"
-              [disabled]="saving() || loading()"
-              (click)="onResetDefaults()"
-              class="rl-btn-secondary px-4 text-label-sm"
-            >
-              Reset Defaults
-            </button>
-
-            <button
-              type="button"
-              data-testid="save-tat-settings-btn"
-              [disabled]="saving() || loading()"
-              (click)="onSave()"
-              class="rl-btn-primary"
-            >
-              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-                save
-              </span>
-              <span>{{ saving() ? 'Saving...' : 'Save TAT Settings' }}</span>
-            </button>
-          }
-        </div>
+      <div>
+        <h1 class="font-display text-headline-lg text-primary">
+          Stage TAT & Escalation Settings
+        </h1>
+        <p class="mt-1 max-w-3xl text-body-md text-secondary">
+          Configure per-stage Turnaround Time (TAT) inactivity thresholds and
+          automated repeat escalation intervals for this brand (LP-11). Save each
+          stage inline once modified.
+        </p>
       </div>
 
       @if (errorMessage()) {
@@ -226,8 +215,8 @@ export function createStageTatRowForm(
         </div>
       }
 
-      <form [formGroup]="tatForm" (ngSubmit)="onSave()" class="rl-card p-0">
-        <div class="rl-table-wrap border-0">
+      <form [formGroup]="tatForm" class="rl-card p-0">
+        <div class="rl-table-wrap border-0 shadow-none">
           <table class="min-w-full divide-y divide-border text-left">
             <thead class="bg-elevated">
               <tr>
@@ -236,6 +225,9 @@ export function createStageTatRowForm(
                 <th class="rl-th">Escalation Repeat Interval (Hours)</th>
                 <th class="rl-th">ETA Gate Rule</th>
                 <th class="rl-th">Status</th>
+                @if (!authService.isReadOnlyBrandView()) {
+                  <th class="rl-th text-right">Action</th>
+                }
               </tr>
             </thead>
             <tbody formArrayName="rows" class="divide-y divide-border">
@@ -279,6 +271,8 @@ export function createStageTatRowForm(
                       min="1"
                       step="1"
                       formControlName="thresholdHours"
+                      (input)="onRowInput()"
+                      (change)="onRowInput()"
                       [readonly]="authService.isReadOnlyBrandView()"
                       [attr.aria-label]="
                         rowGroup.controls.stageLabel.value + ' threshold hours'
@@ -293,6 +287,8 @@ export function createStageTatRowForm(
                       min="1"
                       step="1"
                       formControlName="escalationIntervalHours"
+                      (input)="onRowInput()"
+                      (change)="onRowInput()"
                       [readonly]="authService.isReadOnlyBrandView()"
                       [attr.aria-label]="
                         rowGroup.controls.stageLabel.value + ' escalation interval hours'
@@ -307,6 +303,7 @@ export function createStageTatRowForm(
                         <input
                           type="checkbox"
                           formControlName="escalateAfterEtaOnly"
+                          (change)="onRowInput()"
                           class="h-5 w-5 rounded border-border accent-accent"
                         />
                         <span class="text-body-sm font-semibold text-primary">
@@ -321,7 +318,9 @@ export function createStageTatRowForm(
                   </td>
 
                   <td class="rl-td">
-                    @if (loadedSettings()[idx]?.isDefault) {
+                    @if (recentlySavedStage() === rowGroup.controls.stage.value) {
+                      <span class="rl-badge-ok">Saved</span>
+                    } @else if (loadedSettings()[idx]?.isDefault) {
                       <span class="rl-badge-neutral">Default</span>
                     } @else {
                       <span class="rl-badge-ok">Custom Saved</span>
@@ -332,6 +331,24 @@ export function createStageTatRowForm(
                       }
                     }
                   </td>
+
+                  @if (!authService.isReadOnlyBrandView()) {
+                    <td class="rl-td text-right">
+                      <button
+                        type="button"
+                        [attr.data-testid]="'save-tat-row-' + rowGroup.controls.stage.value"
+                        [disabled]="!canSaveRow(idx)"
+                        (click)="onSaveSingleRow(idx)"
+                        class="rl-btn-primary px-4 py-2 text-label-sm"
+                      >
+                        {{
+                          savingStage() === rowGroup.controls.stage.value
+                            ? 'Saving...'
+                            : 'Save'
+                        }}
+                      </button>
+                    </td>
+                  }
                 </tr>
               }
             </tbody>
@@ -346,10 +363,12 @@ export class AdminTatSettingsComponent implements OnInit {
   private readonly doaApi = inject(DoaApiService);
 
   readonly loading = signal<boolean>(false);
-  readonly saving = signal<boolean>(false);
+  readonly savingStage = signal<TatStage | null>(null);
+  readonly recentlySavedStage = signal<TatStage | null>(null);
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
   readonly loadedSettings = signal<StageTatSettingDto[]>([]);
+  readonly formTick = signal<number>(0);
 
   readonly rowsArray = new FormArray<FormGroup<StageTatRowFormModel>>(
     SAFE_TAT_STAGES.map((stage) => {
@@ -381,6 +400,30 @@ export class AdminTatSettingsComponent implements OnInit {
     void this.loadSettings();
   }
 
+  onRowInput(): void {
+    this.recentlySavedStage.set(null);
+    this.formTick.update((n) => n + 1);
+  }
+
+  canSaveRow(index: number): boolean {
+    this.formTick();
+    if (this.authService.isReadOnlyBrandView() || this.loading()) {
+      return false;
+    }
+    const group = this.rowsArray.at(index);
+    const saved = this.loadedSettings()[index];
+    if (!group || !saved) {
+      return false;
+    }
+    if (this.savingStage() === group.controls.stage.value) {
+      return false;
+    }
+    if (group.invalid) {
+      return false;
+    }
+    return isStageTatRowDirty(group.getRawValue(), saved);
+  }
+
   async loadSettings(): Promise<void> {
     if (
       this.authService.isSuperAdmin() &&
@@ -404,74 +447,71 @@ export class AdminTatSettingsComponent implements OnInit {
     }
   }
 
-  onResetDefaults(): void {
-    if (this.authService.isReadOnlyBrandView()) {
-      return;
-    }
-    this.successMessage.set(null);
-    this.errorMessage.set(null);
-    for (const group of this.rowsArray.controls) {
-      const stage = group.controls.stage.value;
-      const defaults = SAFE_TAT_DEFAULTS[stage] ?? FALLBACK_TAT_DEFAULTS[stage];
-      group.patchValue({
-        thresholdHours: defaults.thresholdHours,
-        escalationIntervalHours: defaults.escalationIntervalHours,
-        escalateAfterEtaOnly: defaults.escalateAfterEtaOnly,
-      });
-    }
-  }
-
-  async onSave(): Promise<void> {
+  async onSaveSingleRow(index: number): Promise<void> {
     if (this.authService.isReadOnlyBrandView()) {
       return;
     }
 
-    this.tatForm.markAllAsTouched();
-    if (this.tatForm.invalid) {
+    const group = this.rowsArray.at(index);
+    if (!group) {
+      return;
+    }
+
+    group.markAllAsTouched();
+    if (group.invalid) {
       this.errorMessage.set(
-        'All Threshold and Escalation Repeat Interval values must be whole hours greater than 0.',
+        'Threshold and Escalation Repeat Interval must be whole hours greater than 0.',
       );
       return;
     }
 
-    const payload = {
-      settings: this.rowsArray.controls.map((group) => {
-        const raw = group.getRawValue();
-        return {
-          stage: raw.stage,
-          thresholdHours: Number(raw.thresholdHours),
-          escalationIntervalHours: Number(raw.escalationIntervalHours),
-          escalateAfterEtaOnly: Boolean(raw.escalateAfterEtaOnly),
-        };
-      }),
-    };
-
-    this.saving.set(true);
+    const raw = group.getRawValue();
+    this.savingStage.set(raw.stage);
+    this.recentlySavedStage.set(null);
     this.errorMessage.set(null);
     this.successMessage.set(null);
 
     try {
-      const saved = await firstValueFrom(this.doaApi.saveTatSettings(payload));
-      this.applySettingsToForm(saved);
-      this.successMessage.set(
-        'Saved Stage TAT & Escalation settings across all 8 workflow stages.',
+      const updated = await firstValueFrom(
+        this.doaApi.updateSingleTatSetting(raw.stage, {
+          threshold_hours: Number(raw.thresholdHours),
+          escalation_interval_hours: Number(raw.escalationIntervalHours),
+          escalate_after_eta_only: Boolean(raw.escalateAfterEtaOnly),
+        }),
       );
+
+      this.loadedSettings.update((list) =>
+        list.map((item, i) => (i === index ? updated : item)),
+      );
+      group.patchValue({
+        thresholdHours: updated.thresholdHours,
+        escalationIntervalHours: updated.escalationIntervalHours,
+        escalateAfterEtaOnly: updated.escalateAfterEtaOnly,
+      });
+      this.recentlySavedStage.set(updated.stage);
+      this.successMessage.set(`Saved TAT settings for ${updated.stageLabel}.`);
+      this.formTick.update((n) => n + 1);
     } catch (err) {
       this.errorMessage.set(
-        this.extractApiMessage(err, 'Failed to save Stage TAT settings'),
+        this.extractApiMessage(err, 'Failed to save Stage TAT setting'),
       );
     } finally {
-      this.saving.set(false);
+      this.savingStage.set(null);
     }
   }
 
   private applySettingsToForm(settings: StageTatSettingDto[]): void {
-    this.loadedSettings.set(settings);
+    const cleanSettings = settings.map((s) => ({
+      ...s,
+      stageLabel: SAFE_TAT_LABELS[s.stage] ?? s.stageLabel,
+    }));
+    this.loadedSettings.set(cleanSettings);
     const isReadOnly = this.authService.isReadOnlyBrandView();
     this.rowsArray.clear();
-    for (const s of settings) {
+    for (const s of cleanSettings) {
       this.rowsArray.push(createStageTatRowForm(s, isReadOnly));
     }
+    this.formTick.update((n) => n + 1);
   }
 
   private extractApiMessage(err: unknown, fallback: string): string {

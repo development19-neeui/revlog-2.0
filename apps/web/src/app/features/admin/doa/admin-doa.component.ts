@@ -14,7 +14,6 @@ import {
   ReactiveFormsModule,
   Validators,
 } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import type {
   CustomMetadataRecord,
   DoaRuleDto,
@@ -28,6 +27,7 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { DoaApiService } from '../../../core/services/doa-api.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
+import { FilterDrawerComponent } from '../../../shared/components/filter-drawer/filter-drawer.component';
 import {
   filterReasonsByReturnType,
   resolveGroupAlias,
@@ -49,6 +49,40 @@ export interface SimulateDoaFormModel {
   returnSubReasonId: FormControl<string>;
   purchaseDurationId: FormControl<string>;
   initialValue: FormControl<number>;
+}
+
+export interface DoaFilterCriteria {
+  regionId: string;
+  returnTypeId: string;
+  returnReasonId: string;
+  returnSubReasonId: string;
+  purchaseDurationId: string;
+  returnValueSlabId: string;
+  approverQuery: string;
+}
+
+export function createEmptyDoaFilters(): DoaFilterCriteria {
+  return {
+    regionId: '',
+    returnTypeId: '',
+    returnReasonId: '',
+    returnSubReasonId: '',
+    purchaseDurationId: '',
+    returnValueSlabId: '',
+    approverQuery: '',
+  };
+}
+
+export function countActiveDoaFilters(filters: DoaFilterCriteria): number {
+  let count = 0;
+  if (filters.regionId) count += 1;
+  if (filters.returnTypeId) count += 1;
+  if (filters.returnReasonId) count += 1;
+  if (filters.returnSubReasonId) count += 1;
+  if (filters.purchaseDurationId) count += 1;
+  if (filters.returnValueSlabId) count += 1;
+  if (filters.approverQuery.trim()) count += 1;
+  return count;
 }
 
 export function createDoaRuleForm(): FormGroup<DoaRuleFormModel> {
@@ -151,6 +185,65 @@ export function moveApproverInSequence(
   return next;
 }
 
+export function formatApproverCount(count: number): string {
+  return count === 1 ? '1 approver' : `${count} approvers`;
+}
+
+export function filterEligibleApprovers(
+  approvers: readonly EligibleApproverDto[],
+  selectedIds: readonly string[],
+  query: string,
+): EligibleApproverDto[] {
+  const selectedSet = new Set(selectedIds);
+  const q = query.trim().toLowerCase();
+
+  return approvers.filter((cand) => {
+    if (selectedSet.has(cand.userId)) {
+      return false;
+    }
+    if (!q) {
+      return true;
+    }
+    return (
+      (cand.code ?? '').toLowerCase().includes(q) ||
+      cand.fullName.toLowerCase().includes(q) ||
+      cand.email.toLowerCase().includes(q)
+    );
+  });
+}
+
+export function hasClonedTupleChanged(
+  source: Pick<
+    DoaRuleDto,
+    | 'regionId'
+    | 'returnTypeId'
+    | 'returnReasonId'
+    | 'returnSubReasonId'
+    | 'purchaseDurationId'
+    | 'returnValueSlabId'
+  >,
+  current: {
+    regionId: string;
+    returnTypeId: string;
+    returnReasonId: string;
+    returnSubReasonId: string;
+    purchaseDurationId: string;
+    returnValueSlabId: string;
+  },
+): boolean {
+  const normSub = current.returnSubReasonId.trim() || null;
+  const normDur = current.purchaseDurationId.trim() || null;
+
+  return (
+    source.regionId !== current.regionId ||
+    source.returnTypeId !== current.returnTypeId ||
+    source.returnReasonId !== current.returnReasonId ||
+    (source.returnSubReasonId ?? null) !== normSub ||
+    (source.purchaseDurationId ?? null) !== normDur ||
+    source.returnValueSlabId !== current.returnValueSlabId
+  );
+}
+
 export function formatSlabRangeLabel(
   minValue: number | null | undefined,
   maxValue: number | null | undefined,
@@ -183,173 +276,19 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
 @Component({
   selector: 'app-admin-doa',
   standalone: true,
-  imports: [FormsModule, ReactiveFormsModule, RouterLink],
+  imports: [FormsModule, ReactiveFormsModule, FilterDrawerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 class="font-display text-headline-lg text-primary">
-            Live DOA Matrix Builder
-          </h1>
-          <p class="mt-1 max-w-3xl text-body-md text-secondary">
-            Configure live sequential approval chains mapped to brand metadata UUIDs
-            and non-overlapping Return Value Slabs. Changes take immediate effect on
-            in-flight tickets; unmatched tickets fall back safely to the Brand Owner.
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2.5">
-          <a routerLink="/admin/settings/tat" class="rl-btn-secondary px-4 text-label-sm">
-            <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
-              timer
-            </span>
-            <span>Stage TAT Settings</span>
-          </a>
-
-          @if (!authService.isReadOnlyBrandView()) {
-            <button
-              type="button"
-              data-testid="open-doa-simulator-btn"
-              (click)="openSimulatorDrawer()"
-              class="rl-btn-secondary px-4 text-label-sm"
-            >
-              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
-                science
-              </span>
-              <span>Test / Simulate DOA</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="open-create-doa-btn"
-              (click)="openCreateModal()"
-              class="rl-btn-primary"
-            >
-              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-                add
-              </span>
-              <span>Add DOA Rule</span>
-            </button>
-          }
-        </div>
-      </div>
-
-      <!-- Stitch 4-Card Summary Strip -->
-      <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div class="rl-card-hero flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider opacity-90">
-              Live DOA Rules
-            </span>
-            <span class="material-symbols-outlined text-[20px] opacity-90" aria-hidden="true">
-              rule
-            </span>
-          </div>
-          <p class="mt-3 font-display text-display-lg tabular-nums">
-            {{ rules().length }}
-          </p>
-          <span class="mt-1 text-body-sm opacity-85">
-            Evaluated live at every transition
-          </span>
-        </div>
-
-        <div class="rl-card flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-              {{ aliasFor('RETURN_VALUE') }}
-            </span>
-            <span class="material-symbols-outlined text-[20px] text-accent" aria-hidden="true">
-              stacked_bar_chart
-            </span>
-          </div>
-          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
-            {{ activeValueSlabs().length }}
-          </p>
-          <span class="mt-1 text-body-sm text-secondary">
-            Non-overlapping value slabs
-          </span>
-        </div>
-
-        <div class="rl-card flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-              Eligible Approvers
-            </span>
-            <span class="material-symbols-outlined text-[20px] text-status-ok" aria-hidden="true">
-              verified_user
-            </span>
-          </div>
-          <p class="mt-3 font-display text-headline-lg tabular-nums text-primary">
-            {{ eligibleApprovers().length }}
-          </p>
-          <span class="mt-1 text-body-sm text-secondary">
-            APPROVER role + Brand Admins
-          </span>
-        </div>
-
-        <div class="rl-card flex flex-col justify-between">
-          <div class="flex items-center justify-between">
-            <span class="text-label-sm font-semibold uppercase tracking-wider text-muted">
-              Zero-Match Guard
-            </span>
-            <span class="material-symbols-outlined text-[20px] text-status-info" aria-hidden="true">
-              shield_lock
-            </span>
-          </div>
-          <p class="mt-3 font-display text-title-md text-primary">
-            Brand Owner Fallback
-          </p>
-          <span class="mt-1 text-body-sm text-secondary">
-            Zero stalled tickets (LP-05)
-          </span>
-        </div>
-      </div>
-
-      <!-- Filter Strip -->
-      <div class="rl-card flex flex-wrap items-center justify-between gap-3 py-4">
-        <div class="flex flex-wrap items-center gap-3">
-          <select
-            aria-label="Filter by region"
-            [ngModel]="filterRegionId()"
-            (ngModelChange)="filterRegionId.set($event)"
-            class="rl-input w-48 py-2 text-body-sm"
-          >
-            <option value="">All {{ aliasFor('REGION') }}</option>
-            @for (reg of activeRegions(); track reg.id) {
-              <option [value]="reg.id">{{ reg.metaValue }}</option>
-            }
-          </select>
-
-          <select
-            aria-label="Filter by return type"
-            [ngModel]="filterReturnTypeId()"
-            (ngModelChange)="filterReturnTypeId.set($event)"
-            class="rl-input w-52 py-2 text-body-sm"
-          >
-            <option value="">All {{ aliasFor('RETURN_TYPE') }}</option>
-            @for (rt of activeReturnTypes(); track rt.id) {
-              <option [value]="rt.id">{{ rt.metaValue }}</option>
-            }
-          </select>
-        </div>
-
-        <div class="relative w-full sm:w-72">
-          <span
-            class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
-            aria-hidden="true"
-          >
-            search
-          </span>
-          <input
-            type="search"
-            aria-label="Search DOA rules"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="searchQuery.set($event)"
-            placeholder="Search reason, slab, or approver..."
-            class="min-h-touch w-full rounded-full border border-border bg-elevated pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
-          />
-        </div>
+      <div>
+        <h1 class="font-display text-headline-lg text-primary">
+          Live DOA Matrix Builder
+        </h1>
+        <p class="mt-1 max-w-3xl text-body-md text-secondary">
+          Configure live sequential approval chains mapped to brand metadata UUIDs
+          and non-overlapping Return Value Slabs. Changes take immediate effect on
+          in-flight tickets; unmatched tickets fall back safely to the Brand Owner.
+        </p>
       </div>
 
       @if (errorMessage()) {
@@ -376,9 +315,82 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
         </div>
       }
 
-      <!-- Configured DOA Rules Table -->
+      <!-- DOA Rules List Card with List-Header Toolbar & Primary CTA -->
       <div class="rl-card p-0">
-        <div class="rl-table-wrap border-0">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="relative w-full sm:w-72">
+              <span
+                class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+                aria-hidden="true"
+              >
+                search
+              </span>
+              <input
+                type="search"
+                aria-label="Search DOA rules"
+                [ngModel]="searchQuery()"
+                (ngModelChange)="searchQuery.set($event)"
+                placeholder="Search reason, slab, or approver..."
+                class="min-h-touch w-full rounded-full border border-border bg-elevated pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              data-testid="open-doa-filter-btn"
+              (click)="openFilterDrawer()"
+              class="rl-btn-secondary px-4 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                tune
+              </span>
+              <span>Filter</span>
+              @if (activeFilterCount() > 0) {
+                <span
+                  data-testid="doa-filter-badge"
+                  class="rl-badge-info font-mono text-mono-sm"
+                >
+                  {{ activeFilterCount() }}
+                </span>
+              }
+            </button>
+
+            <span class="rl-badge-neutral font-mono text-mono-sm">
+              {{ filteredRules().length }} / {{ rules().length }} Rule(s)
+            </span>
+          </div>
+
+          @if (!authService.isReadOnlyBrandView()) {
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="open-doa-simulator-btn"
+                (click)="openSimulatorDrawer()"
+                class="rl-btn-secondary px-4 text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                  science
+                </span>
+                <span>Simulate DOA</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="open-create-doa-btn"
+                (click)="openCreateModal()"
+                class="rl-btn-primary text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  add
+                </span>
+                <span>Add DOA Rule</span>
+              </button>
+            </div>
+          }
+        </div>
+
+        <div class="rl-table-wrap rounded-t-none border-0 shadow-none">
           <table class="min-w-full divide-y divide-border text-left">
             <thead class="bg-elevated">
               <tr>
@@ -458,6 +470,14 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                       <div class="inline-flex items-center gap-1.5">
                         <button
                           type="button"
+                          data-testid="clone-doa-rule-btn"
+                          (click)="openCloneModal(rule)"
+                          class="rl-btn-secondary px-3 py-1.5 text-label-sm"
+                        >
+                          Clone
+                        </button>
+                        <button
+                          type="button"
                           (click)="openEditModal(rule)"
                           class="rl-btn-secondary px-3 py-1.5 text-label-sm"
                         >
@@ -484,7 +504,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                     {{
                       loading()
                         ? 'Loading Live DOA rules...'
-                        : 'No DOA rules configured yet. Unmatched tickets automatically route to the Brand Owner.'
+                        : 'No DOA rules match the current criteria. Unmatched tickets automatically route to the Brand Owner.'
                     }}
                   </td>
                 </tr>
@@ -494,7 +514,126 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
         </div>
       </div>
 
-      <!-- Create / Edit DOA Rule Modal -->
+      <!-- Full-Parameter Right-Side Filter Drawer -->
+      <app-filter-drawer
+        [open]="filterDrawerOpen()"
+        title="Filter DOA Rules"
+        subtitle="Filter rules across all metadata dimensions and approvers."
+        [activeCount]="activeFilterCount()"
+        (closed)="filterDrawerOpen.set(false)"
+        (applied)="applyFilters()"
+        (cleared)="clearFilters()"
+      >
+        <div>
+          <label for="fltRegion" class="rl-label">{{ aliasFor('REGION') }}</label>
+          <select
+            id="fltRegion"
+            [ngModel]="draftFilters().regionId"
+            (ngModelChange)="patchDraftFilter('regionId', $event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="">All {{ aliasFor('REGION') }}</option>
+            @for (reg of activeRegions(); track reg.id) {
+              <option [value]="reg.id">{{ reg.metaValue }}</option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="fltType" class="rl-label">{{ aliasFor('RETURN_TYPE') }}</label>
+          <select
+            id="fltType"
+            [ngModel]="draftFilters().returnTypeId"
+            (ngModelChange)="onDraftFilterReturnTypeChange($event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="">All {{ aliasFor('RETURN_TYPE') }}</option>
+            @for (rt of activeReturnTypes(); track rt.id) {
+              <option [value]="rt.id">{{ rt.metaValue }}</option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="fltReason" class="rl-label">{{ aliasFor('RETURN_REASON') }}</label>
+          <select
+            id="fltReason"
+            [ngModel]="draftFilters().returnReasonId"
+            (ngModelChange)="onDraftFilterReturnReasonChange($event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="">All {{ aliasFor('RETURN_REASON') }}</option>
+            @for (rr of drawerFilterReasons(); track rr.id) {
+              <option [value]="rr.id">{{ rr.metaValue }}</option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="fltSubReason" class="rl-label">
+            {{ aliasFor('RETURN_SUB_REASON') }}
+          </label>
+          <select
+            id="fltSubReason"
+            [ngModel]="draftFilters().returnSubReasonId"
+            (ngModelChange)="patchDraftFilter('returnSubReasonId', $event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="">All {{ aliasFor('RETURN_SUB_REASON') }}</option>
+            @for (sub of drawerFilterSubReasons(); track sub.id) {
+              <option [value]="sub.id">{{ sub.metaValue }}</option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="fltDuration" class="rl-label">
+            {{ aliasFor('PURCHASE_DURATION') }}
+          </label>
+          <select
+            id="fltDuration"
+            [ngModel]="draftFilters().purchaseDurationId"
+            (ngModelChange)="patchDraftFilter('purchaseDurationId', $event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="">All {{ aliasFor('PURCHASE_DURATION') }}</option>
+            @for (dur of activePurchaseDurations(); track dur.id) {
+              <option [value]="dur.id">{{ dur.metaValue }}</option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="fltSlab" class="rl-label">{{ aliasFor('RETURN_VALUE') }}</label>
+          <select
+            id="fltSlab"
+            [ngModel]="draftFilters().returnValueSlabId"
+            (ngModelChange)="patchDraftFilter('returnValueSlabId', $event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="">All {{ aliasFor('RETURN_VALUE') }}</option>
+            @for (s of activeValueSlabs(); track s.id) {
+              <option [value]="s.id">
+                {{ s.metaValue }} ({{ formatSlabMeta(s) }})
+              </option>
+            }
+          </select>
+        </div>
+
+        <div>
+          <label for="fltApprover" class="rl-label">Approver</label>
+          <input
+            id="fltApprover"
+            type="text"
+            [ngModel]="draftFilters().approverQuery"
+            (ngModelChange)="patchDraftFilter('approverQuery', $event)"
+            placeholder="Search by code, name, or email..."
+            class="rl-input mt-1.5"
+          />
+        </div>
+      </app-filter-drawer>
+
+      <!-- Create / Edit / Clone DOA Rule Modal -->
       @if (ruleModalOpen()) {
         <div
           role="dialog"
@@ -508,8 +647,17 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
           >
             <div class="flex items-start justify-between gap-3">
               <div>
-                <h2 class="font-display text-headline-md text-primary">
-                  {{ editingRuleId() ? 'Edit DOA Rule' : 'Create Live DOA Rule' }}
+                <h2
+                  data-testid="doa-modal-title"
+                  class="font-display text-headline-md text-primary"
+                >
+                  {{
+                    editingRuleId()
+                      ? 'Edit DOA Rule'
+                      : cloningSourceRule()
+                        ? 'Clone DOA Rule'
+                        : 'Create Live DOA Rule'
+                  }}
                 </h2>
                 <p class="mt-1 text-body-sm text-secondary">
                   Map metadata conditions and a Return Value Slab to 1 or more ordered approvers.
@@ -541,6 +689,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                 <select
                   id="doaRegion"
                   formControlName="regionId"
+                  (change)="syncRuleFormSnapshot()"
                   class="rl-input mt-1.5"
                 >
                   <option value="">Select {{ aliasFor('REGION') }}...</option>
@@ -557,6 +706,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                 <select
                   id="doaSlab"
                   formControlName="returnValueSlabId"
+                  (change)="syncRuleFormSnapshot()"
                   class="rl-input mt-1.5"
                 >
                   <option value="">Select {{ aliasFor('RETURN_VALUE') }}...</option>
@@ -613,6 +763,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                 <select
                   id="doaSubReason"
                   formControlName="returnSubReasonId"
+                  (change)="syncRuleFormSnapshot()"
                   class="rl-input mt-1.5"
                 >
                   <option value="">Any / No Sub-Reason</option>
@@ -629,6 +780,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                 <select
                   id="doaDuration"
                   formControlName="purchaseDurationId"
+                  (change)="syncRuleFormSnapshot()"
                   class="rl-input mt-1.5"
                 >
                   <option value="">Any</option>
@@ -639,7 +791,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
               </div>
             </div>
 
-            <!-- Ordered Approver Sequence Builder -->
+            <!-- Ordered Approver Sequence Builder with Search-and-Select Combobox -->
             <div class="rl-subpanel space-y-3">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -647,42 +799,78 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                     Sequential Approvers (1 &rarr; n) *
                   </p>
                   <p class="text-body-sm text-secondary">
-                    Add eligible approvers in exact sign-off order. Drag or use arrows to reorder.
+                    Search eligible approvers by code, name, or email. Drag or use arrows to reorder.
                   </p>
                 </div>
-                <span class="rl-badge-neutral font-mono">
-                  {{ selectedApproverIds().length }} step(s)
+                <span
+                  data-testid="approver-count-badge"
+                  class="rl-badge-neutral font-mono"
+                >
+                  {{ formatApproverLabel(selectedApproverIds().length) }}
                 </span>
               </div>
 
-              <div class="flex flex-wrap gap-2">
-                <select
-                  aria-label="Select eligible approver to add"
-                  [ngModel]="pendingApproverId()"
+              <div class="relative">
+                <span
+                  class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+                  aria-hidden="true"
+                >
+                  person_search
+                </span>
+                <input
+                  type="text"
+                  role="combobox"
+                  aria-label="Add Approver by code, name, or email"
+                  [attr.aria-expanded]="approverDropdownOpen()"
+                  data-testid="approver-combobox-input"
+                  [ngModel]="approverSearchQuery()"
                   [ngModelOptions]="{ standalone: true }"
-                  (ngModelChange)="pendingApproverId.set($event)"
-                  class="rl-input flex-1"
-                >
-                  <option value="">Choose eligible approver...</option>
-                  @for (cand of availableApproversToAdd(); track cand.userId) {
-                    <option [value]="cand.userId">
-                      {{ cand.fullName }} ({{ cand.email }})
-                      {{ cand.isBrandAdmin ? ' • Brand Admin' : '' }}
-                    </option>
-                  }
-                </select>
+                  (ngModelChange)="onApproverSearchInput($event)"
+                  (focus)="approverDropdownOpen.set(true)"
+                  (blur)="onApproverInputBlur()"
+                  placeholder="Add Approver — type code, full name, or email..."
+                  class="rl-input pl-10"
+                />
 
-                <button
-                  type="button"
-                  [disabled]="!pendingApproverId()"
-                  (click)="onAddSelectedApprover()"
-                  class="rl-btn-secondary"
-                >
-                  <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    person_add
-                  </span>
-                  <span>Add Step</span>
-                </button>
+                @if (approverDropdownOpen()) {
+                  <div
+                    role="listbox"
+                    data-testid="approver-combobox-list"
+                    class="absolute z-20 mt-1.5 max-h-56 w-full overflow-y-auto rounded-lg border border-border bg-surface shadow-modal"
+                  >
+                    @for (cand of filteredApproverOptions(); track cand.userId) {
+                      <button
+                        type="button"
+                        role="option"
+                        [attr.data-testid]="'approver-option-' + cand.userId"
+                        (mousedown)="$event.preventDefault(); onSelectApproverFromCombobox(cand.userId)"
+                        class="flex min-h-touch w-full items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5 text-left text-body-sm transition hover:bg-elevated last:border-b-0"
+                      >
+                        <div class="min-w-0">
+                          <p class="truncate font-medium text-primary">
+                            @if (cand.code) {
+                              <span class="font-mono text-mono-sm text-accent">
+                                {{ cand.code }}
+                              </span>
+                              <span class="mx-1 text-muted">&bull;</span>
+                            }
+                            <span>{{ cand.fullName }}</span>
+                            <span class="ml-1 font-mono text-mono-sm text-muted">
+                              ({{ cand.email }})
+                            </span>
+                          </p>
+                        </div>
+                        @if (cand.isBrandAdmin) {
+                          <span class="rl-badge-info shrink-0">Brand Admin</span>
+                        }
+                      </button>
+                    } @empty {
+                      <p class="px-4 py-3 text-body-sm text-muted">
+                        No matching eligible approvers available.
+                      </p>
+                    }
+                  </div>
+                }
               </div>
 
               <div class="space-y-2">
@@ -759,6 +947,18 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
               </div>
             </div>
 
+            @if (isCloneUnchanged()) {
+              <p
+                data-testid="clone-change-hint"
+                class="flex items-center gap-2 rounded-lg border border-status-warn bg-status-warn-bg px-3.5 py-2.5 text-body-sm font-medium text-status-warn-fg"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  info
+                </span>
+                <span>Modify at least one matching parameter to save cloned rule</span>
+              </p>
+            }
+
             <div class="flex justify-end gap-2.5 pt-2">
               <button
                 type="button"
@@ -769,7 +969,8 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
               </button>
               <button
                 type="submit"
-                [disabled]="savingRule()"
+                data-testid="save-doa-rule-btn"
+                [disabled]="savingRule() || isCloneUnchanged()"
                 class="rl-btn-primary"
               >
                 {{ savingRule() ? 'Saving Rule...' : 'Save DOA Rule' }}
@@ -922,7 +1123,6 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
                 </div>
               </div>
 
-              <!-- Optional Mid-Flight Completed Approvers -->
               @if (eligibleApprovers().length > 0) {
                 <div class="rl-subpanel space-y-2">
                   <p class="text-label-sm font-semibold uppercase tracking-wider text-muted">
@@ -1061,7 +1261,7 @@ export function describeSpecificityTier(tier: DoaSpecificityTier): string {
 
                   @if (sim.completed) {
                     <div class="rounded-lg border border-status-ok bg-status-ok-bg p-3 text-body-sm font-semibold text-status-ok-fg">
-                      All approvers in this chain have already signed off — ticket advances to Stage 3 (Transportation).
+                      All approvers in this chain have already signed off — ticket advances to Transportation.
                     </div>
                   }
                 </div>
@@ -1087,21 +1287,25 @@ export class AdminDoaComponent implements OnInit {
   readonly eligibleApprovers = signal<EligibleApproverDto[]>([]);
   readonly rules = signal<DoaRuleDto[]>([]);
 
-  readonly filterRegionId = signal<string>('');
-  readonly filterReturnTypeId = signal<string>('');
   readonly searchQuery = signal<string>('');
+  readonly filterDrawerOpen = signal<boolean>(false);
+  readonly appliedFilters = signal<DoaFilterCriteria>(createEmptyDoaFilters());
+  readonly draftFilters = signal<DoaFilterCriteria>(createEmptyDoaFilters());
 
   readonly ruleModalOpen = signal<boolean>(false);
   readonly editingRuleId = signal<string | null>(null);
+  readonly cloningSourceRule = signal<DoaRuleDto | null>(null);
   readonly savingRule = signal<boolean>(false);
   readonly modalError = signal<string | null>(null);
   readonly deletingRuleId = signal<string | null>(null);
 
   readonly ruleForm = createDoaRuleForm();
+  readonly ruleFormSnapshot = signal(this.ruleForm.getRawValue());
   readonly ruleReturnTypeSignal = signal<string>('');
   readonly ruleReturnReasonSignal = signal<string>('');
   readonly selectedApproverIds = signal<string[]>([]);
-  readonly pendingApproverId = signal<string>('');
+  readonly approverSearchQuery = signal<string>('');
+  readonly approverDropdownOpen = signal<boolean>(false);
   private draggedIndex: number | null = null;
 
   readonly simulatorOpen = signal<boolean>(false);
@@ -1119,6 +1323,16 @@ export class AdminDoaComponent implements OnInit {
   readonly activeReturnTypes = computed<CustomMetadataRecord[]>(() =>
     this.allMetadata().filter((m) => m.metaKey === 'RETURN_TYPE' && m.isActive),
   );
+  readonly activeReturnReasons = computed<CustomMetadataRecord[]>(() =>
+    this.allMetadata().filter(
+      (m) => m.metaKey === 'RETURN_REASON' && m.isActive,
+    ),
+  );
+  readonly activeReturnSubReasons = computed<CustomMetadataRecord[]>(() =>
+    this.allMetadata().filter(
+      (m) => m.metaKey === 'RETURN_SUB_REASON' && m.isActive,
+    ),
+  );
   readonly activePurchaseDurations = computed<CustomMetadataRecord[]>(() =>
     this.allMetadata().filter(
       (m) => m.metaKey === 'PURCHASE_DURATION' && m.isActive,
@@ -1127,6 +1341,24 @@ export class AdminDoaComponent implements OnInit {
   readonly activeValueSlabs = computed<CustomMetadataRecord[]>(() =>
     this.allMetadata().filter((m) => m.metaKey === 'RETURN_VALUE' && m.isActive),
   );
+
+  readonly activeFilterCount = computed<number>(() =>
+    countActiveDoaFilters(this.appliedFilters()),
+  );
+
+  readonly drawerFilterReasons = computed<CustomMetadataRecord[]>(() => {
+    const rt = this.draftFilters().returnTypeId;
+    return rt
+      ? filterReasonsByReturnType(this.allMetadata(), rt)
+      : this.activeReturnReasons();
+  });
+
+  readonly drawerFilterSubReasons = computed<CustomMetadataRecord[]>(() => {
+    const rr = this.draftFilters().returnReasonId;
+    return rr
+      ? filterSubReasonsByReason(this.allMetadata(), rr)
+      : this.activeReturnSubReasons();
+  });
 
   readonly ruleFormReasons = computed<CustomMetadataRecord[]>(() =>
     filterReasonsByReturnType(this.allMetadata(), this.ruleReturnTypeSignal()),
@@ -1142,28 +1374,65 @@ export class AdminDoaComponent implements OnInit {
     filterSubReasonsByReason(this.allMetadata(), this.simReturnReasonSignal()),
   );
 
-  readonly availableApproversToAdd = computed<EligibleApproverDto[]>(() => {
-    const chosen = new Set(this.selectedApproverIds());
-    return this.eligibleApprovers().filter((a) => !chosen.has(a.userId));
+  readonly filteredApproverOptions = computed<EligibleApproverDto[]>(() =>
+    filterEligibleApprovers(
+      this.eligibleApprovers(),
+      this.selectedApproverIds(),
+      this.approverSearchQuery(),
+    ),
+  );
+
+  readonly isCloneUnchanged = computed<boolean>(() => {
+    const source = this.cloningSourceRule();
+    if (!source) {
+      return false;
+    }
+    return !hasClonedTupleChanged(source, this.ruleFormSnapshot());
   });
 
   readonly filteredRules = computed<DoaRuleDto[]>(() => {
-    const regFilter = this.filterRegionId();
-    const rtFilter = this.filterReturnTypeId();
+    const flt = this.appliedFilters();
     const q = this.searchQuery().trim().toLowerCase();
+    const approverQ = flt.approverQuery.trim().toLowerCase();
 
     return this.rules().filter((r) => {
-      if (regFilter && r.regionId !== regFilter) {
+      if (flt.regionId && r.regionId !== flt.regionId) return false;
+      if (flt.returnTypeId && r.returnTypeId !== flt.returnTypeId) return false;
+      if (flt.returnReasonId && r.returnReasonId !== flt.returnReasonId) {
         return false;
       }
-      if (rtFilter && r.returnTypeId !== rtFilter) {
+      if (
+        flt.returnSubReasonId &&
+        r.returnSubReasonId !== flt.returnSubReasonId
+      ) {
         return false;
+      }
+      if (
+        flt.purchaseDurationId &&
+        r.purchaseDurationId !== flt.purchaseDurationId
+      ) {
+        return false;
+      }
+      if (
+        flt.returnValueSlabId &&
+        r.returnValueSlabId !== flt.returnValueSlabId
+      ) {
+        return false;
+      }
+      if (approverQ) {
+        const matchesApprover = r.approvers.some(
+          (a) =>
+            (a.code ?? '').toLowerCase().includes(approverQ) ||
+            a.fullName.toLowerCase().includes(approverQ) ||
+            a.email.toLowerCase().includes(approverQ),
+        );
+        if (!matchesApprover) return false;
       }
       if (!q) {
         return true;
       }
       const approverNames = r.approvers
-        .map((a) => `${a.fullName} ${a.email}`)
+        .map((a) => `${a.code ?? ''} ${a.fullName} ${a.email}`)
         .join(' ')
         .toLowerCase();
       return (
@@ -1171,6 +1440,7 @@ export class AdminDoaComponent implements OnInit {
         (r.returnTypeLabel ?? '').toLowerCase().includes(q) ||
         (r.returnReasonLabel ?? '').toLowerCase().includes(q) ||
         (r.returnSubReasonLabel ?? '').toLowerCase().includes(q) ||
+        (r.purchaseDurationLabel ?? '').toLowerCase().includes(q) ||
         (r.returnValueSlabLabel ?? '').toLowerCase().includes(q) ||
         approverNames.includes(q)
       );
@@ -1194,6 +1464,10 @@ export class AdminDoaComponent implements OnInit {
     return resolveGroupAlias(this.groupSettings(), key);
   }
 
+  formatApproverLabel(count: number): string {
+    return formatApproverCount(count);
+  }
+
   formatRange(
     minVal: number | null | undefined,
     maxVal: number | null | undefined,
@@ -1215,10 +1489,9 @@ export class AdminDoaComponent implements OnInit {
   }
 
   approverLabel(userId: string): string {
-    return (
-      this.eligibleApprovers().find((u) => u.userId === userId)?.fullName ??
-      userId
-    );
+    const found = this.eligibleApprovers().find((u) => u.userId === userId);
+    if (!found) return userId;
+    return found.code ? `${found.code} • ${found.fullName}` : found.fullName;
   }
 
   approverEmail(userId: string): string {
@@ -1260,8 +1533,52 @@ export class AdminDoaComponent implements OnInit {
     }
   }
 
+  // --- Right-Side Filter Drawer ---
+  openFilterDrawer(): void {
+    this.draftFilters.set({ ...this.appliedFilters() });
+    this.filterDrawerOpen.set(true);
+  }
+
+  patchDraftFilter<K extends keyof DoaFilterCriteria>(
+    key: K,
+    value: DoaFilterCriteria[K],
+  ): void {
+    this.draftFilters.update((prev) => ({ ...prev, [key]: value }));
+  }
+
+  onDraftFilterReturnTypeChange(returnTypeId: string): void {
+    this.draftFilters.update((prev) => ({
+      ...prev,
+      returnTypeId,
+      returnReasonId: '',
+      returnSubReasonId: '',
+    }));
+  }
+
+  onDraftFilterReturnReasonChange(returnReasonId: string): void {
+    this.draftFilters.update((prev) => ({
+      ...prev,
+      returnReasonId,
+      returnSubReasonId: '',
+    }));
+  }
+
+  applyFilters(): void {
+    this.appliedFilters.set({ ...this.draftFilters() });
+    this.filterDrawerOpen.set(false);
+  }
+
+  clearFilters(): void {
+    const empty = createEmptyDoaFilters();
+    this.draftFilters.set(empty);
+    this.appliedFilters.set(empty);
+    this.filterDrawerOpen.set(false);
+  }
+
+  // --- Create / Edit / Clone DOA Rule Modal ---
   openCreateModal(): void {
     this.editingRuleId.set(null);
+    this.cloningSourceRule.set(null);
     this.modalError.set(null);
     this.ruleForm.reset({
       regionId: '',
@@ -1274,12 +1591,25 @@ export class AdminDoaComponent implements OnInit {
     this.ruleReturnTypeSignal.set('');
     this.ruleReturnReasonSignal.set('');
     this.selectedApproverIds.set([]);
-    this.pendingApproverId.set('');
+    this.approverSearchQuery.set('');
+    this.approverDropdownOpen.set(false);
+    this.syncRuleFormSnapshot();
     this.ruleModalOpen.set(true);
   }
 
   openEditModal(rule: DoaRuleDto): void {
     this.editingRuleId.set(rule.id);
+    this.cloningSourceRule.set(null);
+    this.populateModalFromRule(rule);
+  }
+
+  openCloneModal(rule: DoaRuleDto): void {
+    this.editingRuleId.set(null);
+    this.cloningSourceRule.set(rule);
+    this.populateModalFromRule(rule);
+  }
+
+  private populateModalFromRule(rule: DoaRuleDto): void {
     this.modalError.set(null);
     this.ruleReturnTypeSignal.set(rule.returnTypeId);
     this.ruleReturnReasonSignal.set(rule.returnReasonId);
@@ -1292,14 +1622,22 @@ export class AdminDoaComponent implements OnInit {
       returnValueSlabId: rule.returnValueSlabId,
     });
     this.selectedApproverIds.set([...rule.approverSequence]);
-    this.pendingApproverId.set('');
+    this.approverSearchQuery.set('');
+    this.approverDropdownOpen.set(false);
+    this.syncRuleFormSnapshot();
     this.ruleModalOpen.set(true);
   }
 
   closeRuleModal(): void {
     this.ruleModalOpen.set(false);
     this.editingRuleId.set(null);
+    this.cloningSourceRule.set(null);
     this.modalError.set(null);
+    this.approverDropdownOpen.set(false);
+  }
+
+  syncRuleFormSnapshot(): void {
+    this.ruleFormSnapshot.set(this.ruleForm.getRawValue());
   }
 
   onRuleReturnTypeChanged(): void {
@@ -1308,21 +1646,31 @@ export class AdminDoaComponent implements OnInit {
     this.ruleForm.controls.returnReasonId.setValue('');
     this.ruleForm.controls.returnSubReasonId.setValue('');
     this.ruleReturnReasonSignal.set('');
+    this.syncRuleFormSnapshot();
   }
 
   onRuleReturnReasonChanged(): void {
     const reasonId = this.ruleForm.controls.returnReasonId.value;
     this.ruleReturnReasonSignal.set(reasonId);
     this.ruleForm.controls.returnSubReasonId.setValue('');
+    this.syncRuleFormSnapshot();
   }
 
-  onAddSelectedApprover(): void {
-    const uid = this.pendingApproverId();
-    if (!uid) {
-      return;
-    }
-    this.selectedApproverIds.update((seq) => addApproverToSequence(seq, uid));
-    this.pendingApproverId.set('');
+  onApproverSearchInput(value: string): void {
+    this.approverSearchQuery.set(value);
+    this.approverDropdownOpen.set(true);
+  }
+
+  onApproverInputBlur(): void {
+    setTimeout(() => this.approverDropdownOpen.set(false), 120);
+  }
+
+  onSelectApproverFromCombobox(userId: string): void {
+    this.selectedApproverIds.update((seq) =>
+      addApproverToSequence(seq, userId),
+    );
+    this.approverSearchQuery.set('');
+    this.approverDropdownOpen.set(false);
   }
 
   onRemoveApprover(userId: string): void {
@@ -1350,6 +1698,14 @@ export class AdminDoaComponent implements OnInit {
   }
 
   async onSaveRule(): Promise<void> {
+    this.syncRuleFormSnapshot();
+    if (this.isCloneUnchanged()) {
+      this.modalError.set(
+        'Modify at least one matching parameter to save cloned rule.',
+      );
+      return;
+    }
+
     this.ruleForm.markAllAsTouched();
     if (this.ruleForm.invalid) {
       this.modalError.set('Please select all required metadata fields.');
@@ -1388,9 +1744,14 @@ export class AdminDoaComponent implements OnInit {
         );
         this.successMessage.set('Updated Live DOA rule.');
       } else {
+        const wasClone = Boolean(this.cloningSourceRule());
         const created = await firstValueFrom(this.doaApi.createRule(payload));
         this.rules.update((list) => [created, ...list]);
-        this.successMessage.set('Created new Live DOA rule.');
+        this.successMessage.set(
+          wasClone
+            ? 'Cloned DOA rule saved successfully.'
+            : 'Created new Live DOA rule.',
+        );
       }
       this.closeRuleModal();
     } catch (err) {

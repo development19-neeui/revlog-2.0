@@ -210,6 +210,9 @@ CREATE TABLE stage_tat_settings (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (brand_id, stage)
 );
+-- Step 4A APIs:
+--   * `PATCH /api/v1/admin/tat-settings/:stage`: single-stage upsert returning `{ success: true, data: StageTatSettingDto }`
+--   * DOA Clone Rule UI: pre-fills Create modal from source rule with duplicate-tuple save lock until >= 1 matching parameter changes
 ```
 
 ### 3.3 Return Lifecycle, Excess-Safe Line Items, TAT & Audit Logs

@@ -65,7 +65,8 @@ Each step delivers a vertical, runnable increment of RevLog 2.0 while closing ma
 | **Step 1** | Monorepo, Theme, PWA Shell, Core Auth & RLS | Running Angular \+ NestJS monorepo, Light/Dark theme toggle, Google Sign-In, JWT-forwarded RLS, /admin & /tracker shells. | LP-01, LP-03, LP-04, LP-12, LP-13 | Gemini 4 Carbon |
 | **Step 2** | Super Admin Governance, Brand Onboarding & User Roles | Brand registration, Super Admin Approve/Reject/Hold \+ Allowlist \+ Read-Only Brand Switcher, Business User self-onboarding & multi-role approval. | Governance & RBAC | Gemini 4 Carbon |
 | **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update (no pricing), Dealers CRUD, Multi-Region Transporters CRUD. | LP-08 (Pricing removed) | Gemini 4 Neon |
-| **Step 4** | Live DOA Matrix & Stage TAT Settings | UUID-linked DOA Matrix builder (`RETURN_VALUE` slabs, 4-tier specificity, exact-tuple duplicate block, Brand Owner fallback, Live DOA Simulator) \+ per-stage TAT & ETA-gated `IN_TRANSIT` settings. | LP-05, LP-06 | Gemini 4 Carbon |
+| **Step 4** | Live DOA Matrix & Stage TAT Settings | DOA Matrix builder with UUID metadata FKs, `RETURN_VALUE` slabs, 4-tier specificity, live sequential evaluator \+ simulator, per-stage TAT & escalation interval settings. | LP-05, LP-06 | Gemini 4 Carbon |
+| **Step 4A** | DOA & Stage TAT UX Refinements, Clone Rule, Filter Drawer & Safari Select Fix | Global macOS/iPadOS Safari custom `<select>` styling, reusable right-side `<app-filter-drawer>` + list-header CTA retrofit, DOA full-parameter filter drawer, searchable approver combobox, Clone DOA Rule, and `PATCH /api/v1/admin/tat-settings/:stage` inline row Save. | UX & Single-Stage TAT | Gemini 4 Neon |
 | **Step 5** | Tracker Return Creation Wizard, Bulk Items & Uploads | iPad-first step-by-step Return Wizard, multi-invoice/product entry, Excel bulk item validation, image compression, signed Storage uploads, Direct-to-Warehouse bypass. | LP-07, LP-08, LP-09 | Gemini 4 Neon |
 | **Step 6** | Operational Dashboard, Search, TAT Filters & Audit Timeline | Minimal operational dashboard with stage KPI counts, drill-down, Return ID/Dealer search, Date/Value/Stage/In-charge/TAT filters, Ticket Detail & Activity Log. | Read-Only Super Admin Verified | Gemini 4 Neon |
 | **Step 7** | Live DOA Approvals & Isolated Multi-Brand Transporter Portal | Approve/Reject/Re-assign workflow, region-based transporter auto/manual assignment (with zero-region guard), isolated multi-brand Transporter pickup & docket flow. | LP-02, LP-10 | Gemini 4 Carbon |
@@ -636,9 +637,107 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 
 **Step 4 Verification Checklist (Before Proceeding):**
 
-> * Create 2 DOA rules mapped to active `RETURN_VALUE` metadata slabs (e.g., `Up to 50K` with 1 approver; `50K to 1L` with 2 ordered approvers). Try creating an exact duplicate rule tuple and verify it is rejected with `400 Bad Request`; try deleting a linked `RETURN_VALUE` or `REGION` metadata item and verify it is blocked with `409 Conflict`.  
-> * Use the built-in **Simulate DOA Match** drawer to test 4-tier specificity (with and without optional sub-reason / purchase duration), mid-flight already-approved skips (`LP-06`), and zero-match fallback to the original Brand Owner (`LP-05`).  
-> * Configure per-stage TAT thresholds at `/admin/settings/tat` (e.g., Approval = 12h, Inspection = 6h, `IN_TRANSIT` ETA-only gate ON) and verify they persist across page refresh.
+> * Create 2 DOA rules (e.g., 0–15,000 with 1 approver; 15,000–unbounded with 2 approvers). Try creating an overlapping rule (10,000–20,000) and verify it is rejected.  
+> * Use the built-in **Simulate DOA Match** tool to test values with and without sub-reasons, plus a zero-match fallback to Brand Admin.  
+> * Configure per-stage TAT thresholds (e.g., Approval \= 12h, Inspection \= 6h, Escalation Interval \= 4h) and verify they persist across page refresh.
+
+### **Step 4A: DOA clone, searchable approvers, filter drawer, single-row TAT save, and Safari select fix**
+
+###  	**Inputs / Documents to Attach in Antigravity IDE:**
+
+* `GEMINI.md`  
+  * `.agents/rules/revlog-standards.md`  
+  * `docs/design/DESIGN_SYSTEM.md`  
+  * `docs/architecture/technical_architecture_and_db.md`  
+  * `docs/playbook/RevLog_2.0_10_Step_Playbook.md`
+
+**Workable Deliverable:**Clean DOA list (no KPI cards, list-header CTAs, right-side Filter Drawer, Clone rule, searchable approver combobox, `"n approvers"`), single-row inline Stage TAT `PATCH` without `"Stage X"` prefixes, macOS/iPadOS Safari custom `<select>` styling.  
+**Antigravity Prompt (Copy & Paste):**
+
+Using the \`build-vertical-slice\` skill and following \`.agents/rules/revlog-standards.md\`, \`GEMINI.md\`, and \`docs/design/DESIGN\_SYSTEM.md\`, execute \*\*Step 4A (DOA Matrix & Stage TAT UX Refinements, Clone Rule, Right-Side Filter Drawer & macOS/iPadOS Safari Dropdown Fix)\*\* before we begin Step 5\.
+
+\> \*\*Important Scope Note:\*\* Keep DOA matching parameters single-select, and keep mandatory parameters (\`region\_id\`, \`return\_type\_id\`, \`return\_reason\_id\`, \`return\_value\_slab\_id\`) required—only \`return\_sub\_reason\_id\` and \`purchase\_duration\_id\` remain optional ("Any"). Do NOT alter the \`doa\_rules\` or \`stage\_tat\_settings\` database table schemas.
+
+\---
+
+\#\#\# Task 1: Sync Project Documentation & Global UI Standards First  
+Update these files so Steps 5–10 inherit these UI/UX conventions:  
+1\. \*\*\`docs/design/DESIGN\_SYSTEM.md\` & \`.agents/rules/revlog-standards.md\`:\*\*  
+   \- \*\*WebKit / Safari Custom Select Rule:\*\* Native \`\<select\>\` elements must use \`-webkit-appearance: none; appearance: none;\` with a custom theme-colored SVG chevron, \`min-height: var(--touch-target-min)\` (\`44px\`), Stitch surface/border tokens, and \`color-scheme: light\` / \`color-scheme: dark\` on the root theme selectors so macOS Safari and iPadOS Safari do not render glossy OS bevel dropdowns.  
+   \- \*\*List-Header Primary CTA Standard:\*\* Primary creation CTAs (e.g., \`+ Add DOA Rule\`, \`+ Add Product\`, \`+ Create Return\`) must be placed inside the list/table section header bar—not floating in the top page hero where they can be mistaken for navigation tabs.  
+   \- \*\*Right-Side Slide-Over Filter Drawer Standard:\*\* Any list view with 2+ filter criteria must use a dedicated \`Filter\` button (displaying an active filter count badge) in the list toolbar that opens a right-side slide-over drawer containing all filter fields plus \`Apply Filters\` and \`Clear\` buttons, rather than stacking inline dropdowns across the page.  
+2\. \*\*\`GEMINI.md\`, \`docs/architecture/technical\_architecture\_and\_db.md\`, and \`docs/playbook/RevLog\_2.0\_10\_Step\_Playbook.md\`:\*\*  
+   \- Insert \*\*Step 4A\*\* between Step 4 and Step 5 in the Roadmap and document the \`PATCH /api/v1/admin/tat-settings/:stage\` single-stage update endpoint and DOA Clone capability.
+
+\---
+
+\#\#\# Task 2: Fix macOS & iPadOS Safari Dropdown Styling Globally (\`apps/web/src/styles/theme.css\`)  
+\- Set \`color-scheme: light;\` on \`:root, \[data-theme="light"\]\` and \`color-scheme: dark;\` on \`\[data-theme="dark"\]\` so native popup option menus match the active theme.  
+\- Create/apply a global or shared \`.form-select\` / \`select\` base style across all Angular forms and modals:  
+  \- \`-webkit-appearance: none; \-moz-appearance: none; appearance: none;\`  
+  \- Background: \`var(--color-bg-elevated)\` (or \`var(--color-bg-surface)\`), border: \`1px solid var(--color-border)\`, text: \`var(--color-text-primary)\`, border-radius: \`var(--radius-md)\`, \`min-height: var(--touch-target-min)\` (\`44px\`), right padding \`2.5rem\` with a clean custom inline SVG chevron aligned vertically on the right, and brand focus ring on \`:focus-visible\`.  
+  \- Verify every \`\<select\>\` in \`/admin/\*\` and \`/onboarding\` uses this clean styling with zero hardcoded hex colors.
+
+\---
+
+\#\#\# Task 3: Shared Right-Side Filter Drawer & Admin List-Header Retrofit (\`apps/web/src/app/shared/\`)  
+1\. Build a reusable standalone \`\<app-filter-drawer\>\` component (\`OnPush\`, Signals, \`@if\`, accessible backdrop click & \`Escape\` close, smooth right-side slide-over panel, header title, projected filter form body, and sticky footer with \`Reset / Clear\` and \`Apply Filters\` buttons).  
+2\. Retrofit existing Admin list screens (\`/admin/products\`, \`/admin/dealers\`, \`/admin/transporters\`, \`/admin/users\`, \`/admin/metadata\` where applicable) so:  
+   \- Primary \`+ Add ...\` action buttons sit cleanly inside the list card/table header toolbar.  
+   \- Multi-criteria filters open via the \`Filter\` button in \`\<app-filter-drawer\>\` instead of side-by-side inline dropdown bars (keep the text Search input inline in the list toolbar for instant lookup).
+
+\---
+
+\#\#\# Task 4: DOA Matrix UI & Functional Enhancements (\`/admin/doa\`)  
+1\. \*\*Page Layout Cleanup:\*\*  
+   \- Remove the top KPI/summary cards (Live DOA Rules count, Return Value Slabs, Zero-Match Guard cards).  
+   \- Remove the redundant \`"Stage TAT Settings"\` navigation button from \`/admin/doa\`.  
+   \- Move the \`"+ Add DOA Rule"\` CTA button inside the DOA Rules list section header toolbar (next to Search, \`Simulate DOA\`, and \`Filter\`).  
+2\. \*\*Full-Parameter Right-Side Filter Drawer:\*\*  
+   \- Replace the 2 inline filter dropdowns with a \`"Filter"\` button (showing active filter count badge) opening \`\<app-filter-drawer\>\`.  
+   \- Support filtering the DOA rules list by \*\*all parameters\*\*: \`Region\`, \`Return Type\`, \`Return Reason\` (cascading when Return Type is selected), \`Return Sub-Reason\`, \`Purchase Duration\`, \`Return Value Slab\`, and \`Approver\` (searchable by user code/name/email).  
+   \- Apply changes only when the user clicks \`"Apply Filters"\` (with a \`"Clear Filters"\` reset option).  
+3\. \*\*Create / Edit DOA Rule Modal Updates:\*\*  
+   \- Change the sequence counter badge from \`"n step(s)"\` to \`"n approver"\` (for 1\) / \`"n approvers"\` (for 0 or 2+), and update any \`"Add Step"\` label to \`"Add Approver"\`.  
+   \- \*\*Search-and-Select Approver Combobox:\*\* Replace the native \`\<select\>\` (\`"Choose eligible approver..."\`) with a searchable input \+ dropdown list. Typing matches eligible approvers by \*\*User Code, Full Name, or Email\*\* (case-insensitive), hides users already added to \`approver\_sequence\`, displays \`Code • Full Name (Email)\` in each result row, and clicking a result appends that approver directly to the ordered list.  
+4\. \*\*Clone DOA Rule Feature:\*\*  
+   \- Add a \`"Clone"\` button on each row in the DOA rules table (hidden/disabled for Super Admin Read-Only mode).  
+   \- Clicking \`"Clone"\` opens the Create DOA Rule modal pre-filled with the source rule's parameters and \`approver\_sequence\` (as a new rule with no \`id\`, modal title \`"Clone DOA Rule"\`).  
+   \- Enforce validation comparing the form's current parameter tuple (\`region\_id\`, \`return\_type\_id\`, \`return\_reason\_id\`, \`return\_sub\_reason\_id\`, \`purchase\_duration\_id\`, \`return\_value\_slab\_id\`) against the cloned source rule: keep \`"Save DOA Rule"\` disabled (with a subtle helper hint: \*"Modify at least one matching parameter to save cloned rule"\*) until at least one parameter differs from the source rule.
+
+\---
+
+\#\#\# Task 5: Stage TAT Backend & UI Refinements (\`apps/api\` & \`/admin/settings/tat\`)  
+1\. \*\*Backend Single-Row Update (\`apps/api/src/modules/doa/\`):\*\*  
+   \- Add \`PATCH /api/v1/admin/tat-settings/:stage\` (with \`UpdateSingleStageTatDto\`: \`threshold\_hours\`, \`escalation\_interval\_hours\`, optional \`escalate\_after\_eta\_only\`, guarded by \`SupabaseAuthGuard\`, \`TenantGuard\`, \`RolesGuard\`, and \`ReadOnlySuperAdminGuard\`).  
+   \- Upsert \*\*only that single \`(brand\_id, stage)\` row\*\* in \`stage\_tat\_settings\` and return \`{ success: true, data: updatedRow }\`.  
+   \- Update \`packages/shared-types\` with \`UpdateSingleStageTatDto\`.  
+2\. \*\*Frontend Stage TAT Table (\`/admin/settings/tat\`):\*\*  
+   \- Remove the redundant \`"Back to DOA Matrix"\` button.  
+   \- Remove the \`"Restore Defaults"\` button.  
+   \- Remove the global \`"Save TAT Settings"\` button.  
+   \- Remove all \`"Stage 2"\`, \`"Stage 3"\`, \`"Stage 3a"\`, etc. prefixes—display clean workflow stage names only:  
+     \- \`Approval\`  
+     \- \`Transporter Assignment\`  
+     \- \`Pickup Pending\`  
+     \- \`In Transit\`  
+     \- \`Warehouse Receipt\`  
+     \- \`Inspection\`  
+     \- \`Closure Type Selection\`  
+     \- \`Closure Settlement\`  
+   \- Add a compact inline \`"Save"\` button on each stage row. The button stays disabled until that row's values differ from its last-saved state and pass validation (\`\> 0\`), calls \`PATCH /api/v1/admin/tat-settings/:stage\` for \*\*only that row\*\*, shows loading/saved feedback, and disables again once saved (disabled in Super Admin Read-Only mode).
+
+\---
+
+\#\#\# Task 6: Unit Tests & Quality Gates  
+\- \*\*Jest (\`apps/api\`):\*\* Add unit tests for \`PATCH /api/v1/admin/tat-settings/:stage\` verifying single-row upsert, validation of \`threshold\_hours \> 0\`, and \`ReadOnlySuperAdminGuard\` \`403\` enforcement.  
+\- \*\*Vitest (\`apps/web\`):\*\* Add/update unit tests for:  
+  \- DOA Clone modal validation (Save disabled until at least 1 parameter changes from source rule).  
+  \- Searchable approver combobox filtering by code/name/email and excluding already-selected approvers.  
+  \- \`"n approvers"\` label rendering.  
+  \- Right-side \`\<app-filter-drawer\>\` open/apply/reset behavior.  
+  \- Stage TAT single-row dirty state enabling only that row's inline Save button and calling \`PATCH\` for that single stage.  
+\- Run \`npm run lint\`, \`npm run typecheck\`, and \`npm run test\` — resolve all errors before finishing.
 
 ### **Step 5: RevLog Tracker — iPad-First Return Creation Wizard, Bulk Item Upload & Compressed Attachments**
 

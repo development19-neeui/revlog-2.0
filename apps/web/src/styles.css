@@ -37,6 +37,37 @@
   input {
     min-height: var(--touch-target-min);
   }
+
+  /* WebKit / macOS & iPadOS Safari Custom Select Styling */
+  select,
+  .form-select {
+    -webkit-appearance: none;
+    -moz-appearance: none;
+    appearance: none;
+    background-color: var(--color-bg-elevated);
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: right 0.875rem center;
+    background-size: 1rem 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    color: var(--color-text-primary);
+    min-height: var(--touch-target-min);
+    padding-left: 0.875rem;
+    padding-right: 2.5rem;
+    transition:
+      border-color 120ms ease-out,
+      background-color 120ms ease-out,
+      box-shadow 120ms ease-out;
+  }
+
+  select:focus-visible,
+  .form-select:focus-visible {
+    border-color: var(--color-accent);
+    background-color: var(--color-bg-surface);
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-accent) 22%, transparent);
+  }
 }
 
 .material-symbols-outlined {

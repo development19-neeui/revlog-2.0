@@ -78,87 +78,13 @@ export function createProductForm(): FormGroup<ProductFormModel> {
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 class="font-display text-headline-lg text-primary">Products Catalog</h1>
-          <p class="mt-1 text-body-md text-secondary">
-            Manage brand Product Codes, reference Prices, Active/Inactive status, and
-            UUID-linked Metadata, or perform atomic all-or-nothing Excel Bulk Uploads &
-            Dump updates.
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            (click)="onDownloadFile('template')"
-            class="rl-btn-secondary"
-          >
-            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              download
-            </span>
-            <span>Download Template</span>
-          </button>
-
-          <button
-            type="button"
-            (click)="onDownloadFile('dump')"
-            class="rl-btn-secondary"
-          >
-            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              table_view
-            </span>
-            <span>Download Bulk Dump</span>
-          </button>
-
-          @if (!authService.isReadOnlyBrandView()) {
-            <button
-              type="button"
-              (click)="bulkModalOpen.set(true)"
-              class="rl-btn-secondary"
-            >
-              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
-                upload_file
-              </span>
-              <span>Bulk Upload / Update</span>
-            </button>
-
-            <button
-              type="button"
-              (click)="openFormModal(null)"
-              class="rl-btn-primary"
-            >
-              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-                add
-              </span>
-              <span>Add Product</span>
-            </button>
-          }
-        </div>
-      </div>
-
-      <!-- Search & Summary Bar -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="relative w-full sm:w-80">
-          <span
-            class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
-            aria-hidden="true"
-          >
-            search
-          </span>
-          <input
-            type="search"
-            aria-label="Search products by code, name, or description"
-            [ngModel]="searchQuery()"
-            (ngModelChange)="onSearchChange($event)"
-            placeholder="Search code, name, or description..."
-            class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
-          />
-        </div>
-
-        <span class="rl-badge-neutral font-mono text-mono-sm">
-          {{ totalCount() }} Total Product(s)
-        </span>
+      <div>
+        <h1 class="font-display text-headline-lg text-primary">Products Catalog</h1>
+        <p class="mt-1 text-body-md text-secondary">
+          Manage brand Product Codes, reference Prices, Active/Inactive status, and
+          UUID-linked Metadata, or perform atomic all-or-nothing Excel Bulk Uploads &
+          Dump updates.
+        </p>
       </div>
 
       @if (errorMessage()) {
@@ -183,8 +109,82 @@ export function createProductForm(): FormGroup<ProductFormModel> {
         </div>
       }
 
-      <!-- Products Table -->
-      <div class="rl-table-wrap">
+      <!-- Products List Card with List-Header Toolbar & Primary CTA -->
+      <div class="rl-card p-0">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <div class="relative w-full sm:w-80">
+              <span
+                class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+                aria-hidden="true"
+              >
+                search
+              </span>
+              <input
+                type="search"
+                aria-label="Search products by code, name, or description"
+                [ngModel]="searchQuery()"
+                (ngModelChange)="onSearchChange($event)"
+                placeholder="Search code, name, or description..."
+                class="min-h-touch w-full rounded-full border border-border bg-elevated pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+              />
+            </div>
+
+            <span class="rl-badge-neutral font-mono text-mono-sm">
+              {{ totalCount() }} Total Product(s)
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              (click)="onDownloadFile('template')"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                download
+              </span>
+              <span>Template</span>
+            </button>
+
+            <button
+              type="button"
+              (click)="onDownloadFile('dump')"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                table_view
+              </span>
+              <span>Bulk Dump</span>
+            </button>
+
+            @if (!authService.isReadOnlyBrandView()) {
+              <button
+                type="button"
+                (click)="bulkModalOpen.set(true)"
+                class="rl-btn-secondary px-3.5 text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Bulk Upload</span>
+              </button>
+
+              <button
+                type="button"
+                (click)="openFormModal(null)"
+                class="rl-btn-primary text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  add
+                </span>
+                <span>Add Product</span>
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="rl-table-wrap rounded-t-none border-0 shadow-none">
         <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
@@ -285,6 +285,7 @@ export function createProductForm(): FormGroup<ProductFormModel> {
             }
           </tbody>
         </table>
+        </div>
       </div>
 
       <!-- Pagination -->

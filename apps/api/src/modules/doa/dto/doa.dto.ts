@@ -141,3 +141,21 @@ export class BulkUpdateStageTatRequestDto {
   @Type(() => StageTatItemDto)
   settings!: StageTatItemDto[];
 }
+
+export class UpdateSingleStageTatRequestDto {
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(8760)
+  threshold_hours!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(8760)
+  escalation_interval_hours!: number;
+
+  @IsOptional()
+  @IsBoolean()
+  escalate_after_eta_only?: boolean;
+}

@@ -331,14 +331,14 @@ export const TAT_STAGES = [
 export type TatStage = (typeof TAT_STAGES)[number];
 
 export const TAT_STAGE_LABELS: Record<TatStage, string> = {
-  APPROVAL: 'Stage 2 — Sequential DOA Approval',
-  TRANSPORT_ASSIGN: 'Stage 3a — Transporter Assignment',
-  PICKUP_PENDING: 'Stage 3b — Pickup & Docket Pending',
-  IN_TRANSIT: 'Stage 3c — In-Transit to Warehouse',
-  WAREHOUSE_RECEIPT: 'Stage 4 — Warehouse Box Receipt',
-  INSPECTION: 'Stage 5 — Item-Level Inspection',
-  CLOSURE_TYPE_PENDING: 'Stage 6a — Closure Type Selection',
-  CLOSURE_SETTLEMENT: 'Stage 6b — Financial / Warranty Settlement',
+  APPROVAL: 'Approval',
+  TRANSPORT_ASSIGN: 'Transporter Assignment',
+  PICKUP_PENDING: 'Pickup Pending',
+  IN_TRANSIT: 'In Transit',
+  WAREHOUSE_RECEIPT: 'Warehouse Receipt',
+  INSPECTION: 'Inspection',
+  CLOSURE_TYPE_PENDING: 'Closure Type Selection',
+  CLOSURE_SETTLEMENT: 'Closure Settlement',
 };
 
 export const DEFAULT_STAGE_TAT_SETTINGS: Record<
@@ -515,4 +515,10 @@ export interface StageTatItemInputDto {
 
 export interface BulkUpdateStageTatDto {
   settings: StageTatItemInputDto[];
+}
+
+export interface UpdateSingleStageTatDto {
+  threshold_hours: number;
+  escalation_interval_hours: number;
+  escalate_after_eta_only?: boolean;
 }

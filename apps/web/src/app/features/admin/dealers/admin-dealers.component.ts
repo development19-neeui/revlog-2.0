@@ -25,110 +25,29 @@ import { firstValueFrom } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { MasterDataApiService } from '../../../core/services/master-data-api.service';
 import { BulkImportModalComponent } from '../../../shared/components/bulk-import-modal/bulk-import-modal.component';
+import { FilterDrawerComponent } from '../../../shared/components/filter-drawer/filter-drawer.component';
 import { resolveGroupAlias } from '../metadata/admin-metadata.component';
 
 @Component({
   selector: 'app-admin-dealers',
   standalone: true,
-  imports: [ReactiveFormsModule, FormsModule, RouterLink, BulkImportModalComponent],
+  imports: [
+    ReactiveFormsModule,
+    FormsModule,
+    RouterLink,
+    BulkImportModalComponent,
+    FilterDrawerComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <section class="space-y-6">
-      <div class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 class="font-display text-headline-lg text-primary">Dealers Directory</h1>
-          <p class="mt-1 text-body-md text-secondary">
-            Manage authorized Dealers with optional manual or auto-generated Codes
-            (<span class="font-mono">DLR-XXXX</span>), unique Email & Phone per brand,
-            and atomic Excel Bulk Upload / Dump updates.
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            (click)="onDownloadFile('template')"
-            class="rl-btn-secondary"
-          >
-            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              download
-            </span>
-            <span>Download Template</span>
-          </button>
-
-          <button
-            type="button"
-            (click)="onDownloadFile('dump')"
-            class="rl-btn-secondary"
-          >
-            <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-              table_view
-            </span>
-            <span>Download Bulk Dump</span>
-          </button>
-
-          @if (!authService.isReadOnlyBrandView()) {
-            <button
-              type="button"
-              (click)="bulkModalOpen.set(true)"
-              class="rl-btn-secondary"
-            >
-              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
-                upload_file
-              </span>
-              <span>Bulk Upload / Update</span>
-            </button>
-
-            <button
-              type="button"
-              (click)="openFormModal(null)"
-              class="rl-btn-primary"
-            >
-              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
-                add
-              </span>
-              <span>Add Dealer</span>
-            </button>
-          }
-        </div>
-      </div>
-
-      <!-- Filters -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-2.5">
-          <div class="relative w-full sm:w-72">
-            <span
-              class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
-              aria-hidden="true"
-            >
-              search
-            </span>
-            <input
-              type="search"
-              aria-label="Search dealers"
-              [ngModel]="searchQuery()"
-              (ngModelChange)="onSearchChange($event)"
-              placeholder="Search code, name, email, or company..."
-              class="min-h-touch w-full rounded-full border border-border bg-surface pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:outline-none"
-            />
-          </div>
-
-          <select
-            aria-label="Filter dealers by region"
-            [ngModel]="regionFilterId()"
-            (ngModelChange)="onRegionFilterChange($event)"
-            class="min-h-touch rounded-full border border-border bg-surface px-4 py-2 text-label-sm font-semibold text-primary focus:border-accent focus:outline-none"
-          >
-            <option value="">All {{ regionAlias() }}</option>
-            @for (r of activeRegions(); track r.id) {
-              <option [value]="r.id">{{ r.metaValue }}</option>
-            }
-          </select>
-        </div>
-
-        <span class="rl-badge-neutral font-mono text-mono-sm">
-          {{ dealers().length }} Dealer(s)
-        </span>
+      <div>
+        <h1 class="font-display text-headline-lg text-primary">Dealers Directory</h1>
+        <p class="mt-1 text-body-md text-secondary">
+          Manage authorized Dealers with optional manual or auto-generated Codes
+          (<span class="font-mono">DLR-XXXX</span>), unique Email & Phone per brand,
+          and atomic Excel Bulk Upload / Dump updates.
+        </p>
       </div>
 
       @if (errorMessage()) {
@@ -153,8 +72,96 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
         </div>
       }
 
-      <!-- Dealers Table -->
-      <div class="rl-table-wrap">
+      <!-- Dealers List Card with List-Header Toolbar & Primary CTA -->
+      <div class="rl-card p-0">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <div class="relative w-full sm:w-72">
+              <span
+                class="material-symbols-outlined pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[18px] text-muted"
+                aria-hidden="true"
+              >
+                search
+              </span>
+              <input
+                type="search"
+                aria-label="Search dealers"
+                [ngModel]="searchQuery()"
+                (ngModelChange)="onSearchChange($event)"
+                placeholder="Search code, name, email, or company..."
+                class="min-h-touch w-full rounded-full border border-border bg-elevated pl-10 pr-4 text-body-md text-primary placeholder:text-muted focus:border-accent focus:bg-surface focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              (click)="openFilterDrawer()"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                tune
+              </span>
+              <span>Filter</span>
+              @if (regionFilterId()) {
+                <span class="rl-badge-info font-mono text-mono-sm">1</span>
+              }
+            </button>
+
+            <span class="rl-badge-neutral font-mono text-mono-sm">
+              {{ dealers().length }} Dealer(s)
+            </span>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              (click)="onDownloadFile('template')"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                download
+              </span>
+              <span>Template</span>
+            </button>
+
+            <button
+              type="button"
+              (click)="onDownloadFile('dump')"
+              class="rl-btn-secondary px-3.5 text-label-sm"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                table_view
+              </span>
+              <span>Bulk Dump</span>
+            </button>
+
+            @if (!authService.isReadOnlyBrandView()) {
+              <button
+                type="button"
+                (click)="bulkModalOpen.set(true)"
+                class="rl-btn-secondary px-3.5 text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px] text-accent" aria-hidden="true">
+                  upload_file
+                </span>
+                <span>Bulk Upload</span>
+              </button>
+
+              <button
+                type="button"
+                (click)="openFormModal(null)"
+                class="rl-btn-primary text-label-sm"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  add
+                </span>
+                <span>Add Dealer</span>
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="rl-table-wrap rounded-t-none border-0 shadow-none">
         <table class="min-w-full divide-y divide-border">
           <thead class="bg-elevated">
             <tr>
@@ -240,7 +247,33 @@ import { resolveGroupAlias } from '../metadata/admin-metadata.component';
             }
           </tbody>
         </table>
+        </div>
       </div>
+
+      <app-filter-drawer
+        [open]="filterDrawerOpen()"
+        title="Filter Dealers"
+        subtitle="Narrow down dealers by active region."
+        [activeCount]="regionFilterId() ? 1 : 0"
+        (closed)="filterDrawerOpen.set(false)"
+        (applied)="applyFilters()"
+        (cleared)="clearFilters()"
+      >
+        <div>
+          <label for="dlrFilterRegion" class="rl-label">{{ regionAlias() }}</label>
+          <select
+            id="dlrFilterRegion"
+            [ngModel]="draftRegionFilterId()"
+            (ngModelChange)="draftRegionFilterId.set($event)"
+            class="rl-input mt-1.5"
+          >
+            <option value="">All {{ regionAlias() }}</option>
+            @for (r of activeRegions(); track r.id) {
+              <option [value]="r.id">{{ r.metaValue }}</option>
+            }
+          </select>
+        </div>
+      </app-filter-drawer>
 
       <!-- Add / Edit Dealer Modal -->
       @if (formModalOpen()) {
@@ -416,6 +449,8 @@ export class AdminDealersComponent implements OnInit {
   readonly activeRegions = signal<CustomMetadataRecord[]>([]);
   readonly searchQuery = signal<string>('');
   readonly regionFilterId = signal<string>('');
+  readonly filterDrawerOpen = signal<boolean>(false);
+  readonly draftRegionFilterId = signal<string>('');
   readonly loading = signal<boolean>(false);
   readonly saving = signal<boolean>(false);
   readonly errorMessage = signal<string | null>(null);
@@ -467,6 +502,24 @@ export class AdminDealersComponent implements OnInit {
 
   onRegionFilterChange(value: string): void {
     this.regionFilterId.set(value);
+    void this.loadDealers();
+  }
+
+  openFilterDrawer(): void {
+    this.draftRegionFilterId.set(this.regionFilterId());
+    this.filterDrawerOpen.set(true);
+  }
+
+  applyFilters(): void {
+    this.regionFilterId.set(this.draftRegionFilterId());
+    this.filterDrawerOpen.set(false);
+    void this.loadDealers();
+  }
+
+  clearFilters(): void {
+    this.draftRegionFilterId.set('');
+    this.regionFilterId.set('');
+    this.filterDrawerOpen.set(false);
     void this.loadDealers();
   }
 
