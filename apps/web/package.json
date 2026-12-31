@@ -5,6 +5,7 @@
   "description": "RevLog 2.0 — Angular 22 Standalone Admin Console & iPad Tracker PWA",
   "scripts": {
     "ng": "ng",
+    "prestart": "rm -rf .angular/cache && npm --prefix ../.. run build --workspace=@revlog/shared-types",
     "start": "ng serve",
     "build": "ng build --configuration=production",
     "lint": "eslint \"src/**/*.ts\"",

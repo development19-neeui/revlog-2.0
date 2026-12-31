@@ -186,6 +186,26 @@ import { ThemeToggleComponent } from '../../shared/components/theme-toggle/theme
               <span>Transporters</span>
             </a>
             <a
+              routerLink="/admin/doa"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                rule
+              </span>
+              <span>DOA Matrix</span>
+            </a>
+            <a
+              routerLink="/admin/settings/tat"
+              routerLinkActive="rl-nav-pill-active"
+              class="rl-nav-pill"
+            >
+              <span class="material-symbols-outlined text-[18px]" aria-hidden="true">
+                timer
+              </span>
+              <span>Stage TAT</span>
+            </a>
+            <a
               routerLink="/admin/overview"
               routerLinkActive="rl-nav-pill-active"
               class="rl-nav-pill"

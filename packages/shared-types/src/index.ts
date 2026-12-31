@@ -313,3 +313,206 @@ export interface TransporterRecord {
   createdAt: string;
   updatedAt: string;
 }
+
+// ----------------------------------------------------------------------------
+// Step 4: Live DOA Matrix Engine & Configurable Stage TAT Settings
+// ----------------------------------------------------------------------------
+
+export const TAT_STAGES = [
+  'APPROVAL',
+  'TRANSPORT_ASSIGN',
+  'PICKUP_PENDING',
+  'IN_TRANSIT',
+  'WAREHOUSE_RECEIPT',
+  'INSPECTION',
+  'CLOSURE_TYPE_PENDING',
+  'CLOSURE_SETTLEMENT',
+] as const;
+export type TatStage = (typeof TAT_STAGES)[number];
+
+export const TAT_STAGE_LABELS: Record<TatStage, string> = {
+  APPROVAL: 'Stage 2 — Sequential DOA Approval',
+  TRANSPORT_ASSIGN: 'Stage 3a — Transporter Assignment',
+  PICKUP_PENDING: 'Stage 3b — Pickup & Docket Pending',
+  IN_TRANSIT: 'Stage 3c — In-Transit to Warehouse',
+  WAREHOUSE_RECEIPT: 'Stage 4 — Warehouse Box Receipt',
+  INSPECTION: 'Stage 5 — Item-Level Inspection',
+  CLOSURE_TYPE_PENDING: 'Stage 6a — Closure Type Selection',
+  CLOSURE_SETTLEMENT: 'Stage 6b — Financial / Warranty Settlement',
+};
+
+export const DEFAULT_STAGE_TAT_SETTINGS: Record<
+  TatStage,
+  {
+    thresholdHours: number;
+    escalationIntervalHours: number;
+    escalateAfterEtaOnly: boolean;
+  }
+> = {
+  APPROVAL: {
+    thresholdHours: 12,
+    escalationIntervalHours: 12,
+    escalateAfterEtaOnly: false,
+  },
+  TRANSPORT_ASSIGN: {
+    thresholdHours: 6,
+    escalationIntervalHours: 6,
+    escalateAfterEtaOnly: false,
+  },
+  PICKUP_PENDING: {
+    thresholdHours: 12,
+    escalationIntervalHours: 12,
+    escalateAfterEtaOnly: false,
+  },
+  IN_TRANSIT: {
+    thresholdHours: 24,
+    escalationIntervalHours: 12,
+    escalateAfterEtaOnly: true,
+  },
+  WAREHOUSE_RECEIPT: {
+    thresholdHours: 12,
+    escalationIntervalHours: 12,
+    escalateAfterEtaOnly: false,
+  },
+  INSPECTION: {
+    thresholdHours: 12,
+    escalationIntervalHours: 12,
+    escalateAfterEtaOnly: false,
+  },
+  CLOSURE_TYPE_PENDING: {
+    thresholdHours: 8,
+    escalationIntervalHours: 8,
+    escalateAfterEtaOnly: false,
+  },
+  CLOSURE_SETTLEMENT: {
+    thresholdHours: 12,
+    escalationIntervalHours: 12,
+    escalateAfterEtaOnly: false,
+  },
+};
+
+export interface EligibleApproverDto {
+  userId: string;
+  fullName: string;
+  email: string;
+  code: string | null;
+  designation: string | null;
+  department: string | null;
+  isBrandAdmin: boolean;
+  isBrandOwner: boolean;
+  roles: RoleKey[];
+}
+
+export interface DoaApproverStepDto {
+  stepOrder: number;
+  userId: string;
+  fullName: string;
+  email: string;
+  code: string | null;
+  isBrandAdmin: boolean;
+}
+
+export interface DoaRuleDto {
+  id: string;
+  brandId: string;
+  regionId: string;
+  regionLabel: string | null;
+  returnTypeId: string;
+  returnTypeLabel: string | null;
+  returnReasonId: string;
+  returnReasonLabel: string | null;
+  returnSubReasonId: string | null;
+  returnSubReasonLabel: string | null;
+  purchaseDurationId: string | null;
+  purchaseDurationLabel: string | null;
+  returnValueSlabId: string;
+  returnValueSlabLabel: string | null;
+  slabMinValue: number | null;
+  slabMaxValue: number | null;
+  approverSequence: string[];
+  approvers: DoaApproverStepDto[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateDoaRuleDto {
+  regionId: string;
+  returnTypeId: string;
+  returnReasonId: string;
+  returnSubReasonId?: string | null;
+  purchaseDurationId?: string | null;
+  returnValueSlabId: string;
+  approverSequence: string[];
+}
+
+export interface UpdateDoaRuleDto {
+  regionId?: string;
+  returnTypeId?: string;
+  returnReasonId?: string;
+  returnSubReasonId?: string | null;
+  purchaseDurationId?: string | null;
+  returnValueSlabId?: string;
+  approverSequence?: string[];
+}
+
+export type DoaSpecificityTier =
+  | 'EXACT_SUB_REASON_AND_DURATION'
+  | 'EXACT_SUB_REASON_ANY_DURATION'
+  | 'ANY_SUB_REASON_EXACT_DURATION'
+  | 'ANY_SUB_REASON_ANY_DURATION'
+  | 'FALLBACK_BRAND_OWNER';
+
+export interface SimulateDoaDto {
+  regionId: string;
+  returnTypeId: string;
+  returnReasonId: string;
+  returnSubReasonId?: string | null;
+  purchaseDurationId?: string | null;
+  initialValue: number;
+  completedApproverIds?: string[];
+}
+
+export interface SimulatedApproverStepDto extends DoaApproverStepDto {
+  alreadyApproved: boolean;
+  isNext: boolean;
+}
+
+export interface SimulateDoaResultDto {
+  matchedSlab: {
+    id: string;
+    label: string;
+    minValue: number;
+    maxValue: number | null;
+  } | null;
+  matchedRuleId: string | null;
+  fallbackToBrandAdmin: boolean;
+  fallbackReason: string | null;
+  specificityScore: number | null;
+  specificityTier: DoaSpecificityTier;
+  completed: boolean;
+  nextApprover: DoaApproverStepDto | null;
+  approvers: SimulatedApproverStepDto[];
+}
+
+export interface StageTatSettingDto {
+  id: string | null;
+  brandId: string;
+  stage: TatStage;
+  stageLabel: string;
+  thresholdHours: number;
+  escalationIntervalHours: number;
+  escalateAfterEtaOnly: boolean;
+  isDefault: boolean;
+  updatedAt: string | null;
+}
+
+export interface StageTatItemInputDto {
+  stage: TatStage;
+  thresholdHours: number;
+  escalationIntervalHours: number;
+  escalateAfterEtaOnly: boolean;
+}
+
+export interface BulkUpdateStageTatDto {
+  settings: StageTatItemInputDto[];
+}

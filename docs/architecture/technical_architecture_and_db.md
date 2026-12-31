@@ -188,14 +188,27 @@ CREATE TABLE doa_rules (
   region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   return_type_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
   return_reason_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT,
-  return_sub_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
-  purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
-  return_value_slab_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT,
-  min_value NUMERIC(12,2) NOT NULL DEFAULT 0,
-  max_value NUMERIC(12,2), -- NULL = unbounded (or resolved from return_value_slab_id)
-  approver_sequence UUID[] NOT NULL, -- Ordered app_users.id array (1..n)
+  return_sub_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT, -- NULL = Any / No Sub-Reason
+  purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT, -- NULL = Any
+  return_value_slab_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT, -- Active RETURN_VALUE slab
+  approver_sequence UUID[] NOT NULL CHECK (cardinality(approver_sequence) >= 1), -- Ordered app_users.id array (1..n)
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+-- Unique index uq_doa_rules_tuple on (brand_id, region_id, return_type_id, return_reason_id, COALESCE(return_sub_reason_id, nil_uuid), COALESCE(purchase_duration_id, nil_uuid), return_value_slab_id)
+
+CREATE TABLE stage_tat_settings (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL CHECK (stage IN (
+    'APPROVAL', 'TRANSPORT_ASSIGN', 'PICKUP_PENDING', 'IN_TRANSIT',
+    'WAREHOUSE_RECEIPT', 'INSPECTION', 'CLOSURE_TYPE_PENDING', 'CLOSURE_SETTLEMENT'
+  )),
+  threshold_hours INT NOT NULL CHECK (threshold_hours > 0),
+  escalation_interval_hours INT NOT NULL CHECK (escalation_interval_hours > 0),
+  escalate_after_eta_only BOOLEAN NOT NULL DEFAULT false,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CONSTRAINT chk_value_slab CHECK (max_value IS NULL OR max_value > min_value)
+  UNIQUE (brand_id, stage)
 );
 ```
 

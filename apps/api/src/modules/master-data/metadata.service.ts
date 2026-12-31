@@ -105,10 +105,25 @@ export function doReturnValueSlabsOverlap(
 
 @Injectable()
 export class MetadataService {
+  private static readonly globalDependencyCheckers = new Map<
+    string,
+    MetadataDependencyChecker
+  >();
+
   private readonly dependencyCheckers: MetadataDependencyChecker[] = [];
 
   constructor(private readonly requestSupabase: RequestSupabaseService) {
     this.registerDefaultDependencyCheckers();
+  }
+
+  /**
+   * Registers a cross-module metadata dependency checker globally so every
+   * request-scoped MetadataService instance enforces 409 delete protection.
+   */
+  static registerGlobalDependencyChecker(
+    checker: MetadataDependencyChecker,
+  ): void {
+    MetadataService.globalDependencyCheckers.set(checker.source, checker);
   }
 
   /**
@@ -423,10 +438,18 @@ export class MetadataService {
       throw new NotFoundException(`Metadata item ${id} not found`);
     }
 
+    const mergedCheckers = new Map<string, MetadataDependencyChecker>();
+    for (const [src, checker] of MetadataService.globalDependencyCheckers) {
+      mergedCheckers.set(src, checker);
+    }
+    for (const checker of this.dependencyCheckers) {
+      mergedCheckers.set(checker.source, checker);
+    }
+
     const linkedCounts: Record<string, number> = {};
     let totalLinks = 0;
 
-    for (const checker of this.dependencyCheckers) {
+    for (const checker of mergedCheckers.values()) {
       const count = await checker.countReferences(supabase, brandId, id);
       if (count > 0) {
         linkedCounts[checker.source] = count;
