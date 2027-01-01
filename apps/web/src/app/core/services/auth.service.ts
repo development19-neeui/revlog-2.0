@@ -1,9 +1,10 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import type {
-  AuthMeResponse,
-  BrandStatus,
-  UserBrandMembershipSummary,
+import {
+  STAGE_ROLE_KEYS,
+  type AuthMeResponse,
+  type BrandStatus,
+  type UserBrandMembershipSummary,
 } from '@revlog/shared-types';
 import type { Session } from '@supabase/supabase-js';
 import { firstValueFrom } from 'rxjs';
@@ -75,6 +76,21 @@ export class AuthService {
       return true;
     }
     return profile.roles.includes('INITIATOR');
+  });
+
+  readonly canPostTicketComments = computed<boolean>(() => {
+    const profile = this.meSignal();
+    if (!profile || profile.isSuperAdmin || this.isReadOnlyBrandView()) {
+      return false;
+    }
+    if (profile.appUser?.userType === 'TRANSPORTER') {
+      return false;
+    }
+    if (this.isBrandAdmin()) {
+      return true;
+    }
+    const stageSet = new Set<string>(STAGE_ROLE_KEYS);
+    return profile.roles.some((role) => stageSet.has(role));
   });
 
   readonly isReadOnlyBrandView = computed<boolean>(() => {

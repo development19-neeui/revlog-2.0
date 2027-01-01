@@ -11,13 +11,21 @@ import {
   type BulkItemValidationResultDto,
   type ConfirmAttachmentDto,
   type CreateReturnTicketDto,
+  type CreateTicketCommentDto,
+  type PaginatedResult,
   type ReturnTicketCreatedDto,
   type SignedUploadUrlRequestDto,
   type SignedUploadUrlResponseDto,
   type TicketAttachmentDto,
   type TrackerCreateOptionsDto,
+  type TrackerDashboardFilterOptionsDto,
+  type TrackerDashboardSummaryDto,
   type TrackerDealerOptionDto,
   type TrackerProductOptionDto,
+  type TrackerReturnDetailActivityLogDto,
+  type TrackerReturnDetailDto,
+  type TrackerReturnListItemDto,
+  type TrackerReturnListQueryDto,
 } from '@revlog/shared-types';
 import imageCompression from 'browser-image-compression';
 import { firstValueFrom, Observable } from 'rxjs';
@@ -63,6 +71,55 @@ export class ReturnsApiService {
   private readonly http = inject(HttpClient);
   private readonly supabaseClient = inject(SupabaseClientService);
   private readonly baseUrl = environment.apiBaseUrl.replace(/\/$/, '');
+
+  getDashboardSummary(): Observable<TrackerDashboardSummaryDto> {
+    return this.api.get<TrackerDashboardSummaryDto>(
+      '/tracker/dashboard/summary',
+    );
+  }
+
+  getDashboardFilterOptions(): Observable<TrackerDashboardFilterOptionsDto> {
+    return this.api.get<TrackerDashboardFilterOptionsDto>(
+      '/tracker/dashboard/filter-options',
+    );
+  }
+
+  listReturns(
+    query: TrackerReturnListQueryDto = {},
+  ): Observable<PaginatedResult<TrackerReturnListItemDto>> {
+    return this.api.get<PaginatedResult<TrackerReturnListItemDto>>(
+      '/tracker/returns',
+      {
+        page: query.page,
+        limit: query.limit,
+        search: query.search?.trim() || undefined,
+        dateFrom: query.dateFrom || undefined,
+        dateTo: query.dateTo || undefined,
+        minValue: query.minValue,
+        maxValue: query.maxValue,
+        stage: query.stage || undefined,
+        regionId: query.regionId || undefined,
+        returnTypeId: query.returnTypeId || undefined,
+        assignedUserId: query.assignedUserId || undefined,
+        myActionItems: query.myActionItems ? true : undefined,
+        tatFilter: query.tatFilter || undefined,
+      },
+    );
+  }
+
+  getReturnDetail(ticketId: string): Observable<TrackerReturnDetailDto> {
+    return this.api.get<TrackerReturnDetailDto>(`/tracker/returns/${ticketId}`);
+  }
+
+  addTicketComment(
+    ticketId: string,
+    comment: string,
+  ): Observable<TrackerReturnDetailActivityLogDto> {
+    return this.api.post<
+      TrackerReturnDetailActivityLogDto,
+      CreateTicketCommentDto
+    >(`/tracker/returns/${ticketId}/comments`, { comment });
+  }
 
   getCreateOptions(): Observable<TrackerCreateOptionsDto> {
     return this.api.get<TrackerCreateOptionsDto>('/tracker/create-options');

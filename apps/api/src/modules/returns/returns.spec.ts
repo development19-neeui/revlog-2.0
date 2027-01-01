@@ -32,6 +32,7 @@ import {
   parseStrictIsoDate,
   ReturnsService,
 } from './returns.service';
+import { TrackerDashboardService } from './tracker-dashboard.service';
 
 // Ensure ReturnsModule side-effect registration of `return_tickets` dependency checker is active
 void ReturnsModule;
@@ -1270,6 +1271,7 @@ describe('Step 5 — Return Creation, Atomic Return Codes, Bulk Validation, Stor
       const dummyController = new ReturnsController(
         {} as ReturnsService,
         {} as StorageService,
+        {} as TrackerDashboardService,
       );
       const dummyStorageController = new StorageController(
         {} as StorageService,

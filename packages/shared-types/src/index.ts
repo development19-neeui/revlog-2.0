@@ -617,13 +617,13 @@ export const RETURN_TICKET_STAGES = [
 export type ReturnTicketStage = (typeof RETURN_TICKET_STAGES)[number];
 
 export const RETURN_TICKET_STAGE_LABELS: Record<ReturnTicketStage, string> = {
-  APPROVAL: 'Pending DOA Approval',
+  APPROVAL: 'Approval',
   TRANSPORT_ASSIGN: 'Transporter Assignment',
   PICKUP_PENDING: 'Pickup Pending',
   IN_TRANSIT: 'In Transit',
   WAREHOUSE_RECEIPT: 'Warehouse Receipt',
   INSPECTION: 'Inspection',
-  CLOSURE_TYPE_PENDING: 'Closure Type Pending',
+  CLOSURE_TYPE_PENDING: 'Closure Type Selection',
   CLOSURE_SETTLEMENT: 'Closure Settlement',
   CLOSED: 'Closed',
   REJECTED: 'Rejected',
@@ -829,4 +829,214 @@ export interface TicketAttachmentDto {
   storagePath: string;
   uploadedBy: string;
   createdAt: string;
+}
+
+// ----------------------------------------------------------------------------
+// Step 6: Operational Dashboard, Search, Right-Side TAT Filters & Ticket Detail
+// ----------------------------------------------------------------------------
+
+export const TRACKER_TAT_FILTERS = [
+  'GT_24H',
+  'GT_48H',
+  'STAGE_OVERDUE',
+] as const;
+export type TrackerTatFilter = (typeof TRACKER_TAT_FILTERS)[number];
+
+export type TrackerDashboardStageFilter =
+  | ReturnTicketStage
+  | 'CLOSURE_PENDING';
+
+export interface TrackerDashboardSummaryDto {
+  OPEN_TODAY: number;
+  ASSIGNED_TO_ME: number;
+  APPROVAL: number;
+  TRANSPORT_ASSIGN: number;
+  PICKUP_PENDING: number;
+  IN_TRANSIT: number;
+  WAREHOUSE_RECEIPT: number;
+  INSPECTION: number;
+  CLOSURE_PENDING: number;
+  CLOSED: number;
+  REJECTED: number;
+  GT_24H: number;
+  GT_48H: number;
+  STAGE_BREACHED: number;
+}
+
+export interface TrackerFilterOptionItemDto {
+  id: string;
+  label: string;
+}
+
+export interface TrackerAssignableUserOptionDto {
+  userId: string;
+  fullName: string;
+  email: string;
+  code: string | null;
+}
+
+export interface TrackerDashboardFilterOptionsDto {
+  groupAliases: MetadataGroupSettingDto[];
+  regions: TrackerFilterOptionItemDto[];
+  returnTypes: TrackerFilterOptionItemDto[];
+  assignableUsers: TrackerAssignableUserOptionDto[];
+}
+
+export interface TrackerReturnListQueryDto {
+  page?: number;
+  limit?: number;
+  search?: string;
+  dateFrom?: string;
+  dateTo?: string;
+  minValue?: number;
+  maxValue?: number;
+  stage?: TrackerDashboardStageFilter;
+  regionId?: string;
+  returnTypeId?: string;
+  assignedUserId?: string;
+  myActionItems?: boolean;
+  tatFilter?: TrackerTatFilter;
+}
+
+export interface TrackerReturnListItemDto {
+  id: string;
+  return_code: string;
+  dealer_name: string;
+  dealer_code: string;
+  region_name: string | null;
+  return_type_name: string | null;
+  current_stage: ReturnTicketStage;
+  initial_value: number;
+  calculated_value: number;
+  assigned_user_id: string | null;
+  assigned_user_name: string | null;
+  assigned_user_phone: string | null;
+  is_direct_to_warehouse: boolean;
+  elapsed_total_hours: number;
+  elapsed_stage_hours: number;
+  stage_threshold_hours: number | null;
+  is_stage_overdue: boolean;
+  created_at: string;
+}
+
+export interface TrackerReturnDetailDealerDto {
+  id: string;
+  code: string;
+  name: string;
+  company_name: string | null;
+  phone: string | null;
+  email: string | null;
+  address: string;
+}
+
+export interface TrackerReturnDetailUserDto {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string | null;
+  code: string | null;
+}
+
+export interface TrackerReturnDetailInvoiceGroupDto {
+  invoice_number: string;
+  invoice_date: string | null;
+  items_count: number;
+  total_init_qty: number;
+  total_insp_qty: number | null;
+  subtotal_value: number;
+  items: ReturnLineItemCreatedDto[];
+}
+
+export interface TrackerReturnDetailAttachmentDto {
+  id: string;
+  stage: string;
+  file_name: string;
+  file_type: string;
+  file_size_bytes: number;
+  storage_path: string;
+  signed_url: string | null;
+  uploaded_by: string;
+  uploaded_by_name: string | null;
+  created_at: string;
+}
+
+export interface TrackerReturnDetailAttachmentGroupDto {
+  stage: string;
+  stage_label: string;
+  attachments: TrackerReturnDetailAttachmentDto[];
+}
+
+export interface TrackerReturnDetailStageHistoryDto {
+  id: string;
+  stage: string;
+  stage_label: string;
+  assigned_to_user_id: string | null;
+  assigned_to_user_name: string | null;
+  acted_by_user_id: string | null;
+  acted_by_user_name: string | null;
+  action: string;
+  remarks: string | null;
+  entered_at: string;
+  completed_at: string | null;
+  elapsed_hours: number;
+}
+
+export interface TrackerReturnDetailActivityLogDto {
+  id: string;
+  actor_user_id: string | null;
+  actor_name: string | null;
+  actor_code: string | null;
+  event_type: string;
+  message: string;
+  meta: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface TrackerReturnDetailDto {
+  id: string;
+  brand_id: string;
+  return_code: string;
+  current_stage: ReturnTicketStage;
+  is_direct_to_warehouse: boolean;
+  is_incomplete_return: boolean;
+  calculated_value: number;
+  initial_value: number;
+  final_closed_value: number | null;
+  value_variance: number | null;
+  is_value_overridden: boolean;
+  description: string | null;
+  region_id: string;
+  region_name: string | null;
+  return_type_id: string;
+  return_type_name: string | null;
+  return_reason_id: string;
+  return_reason_name: string | null;
+  return_sub_reason_id: string | null;
+  return_sub_reason_name: string | null;
+  purchase_duration_id: string | null;
+  purchase_duration_name: string | null;
+  return_value_slab_id: string | null;
+  return_value_slab_name: string | null;
+  group_aliases: MetadataGroupSettingDto[];
+  dealer: TrackerReturnDetailDealerDto;
+  assigned_user: TrackerReturnDetailUserDto | null;
+  created_by_user: TrackerReturnDetailUserDto | null;
+  elapsed_total_hours: number;
+  elapsed_stage_hours: number;
+  stage_threshold_hours: number | null;
+  is_stage_overdue: boolean;
+  last_activity_at: string;
+  created_at: string;
+  updated_at: string;
+  closed_at: string | null;
+  line_items: ReturnLineItemCreatedDto[];
+  invoice_groups: TrackerReturnDetailInvoiceGroupDto[];
+  attachments: TrackerReturnDetailAttachmentDto[];
+  attachment_groups: TrackerReturnDetailAttachmentGroupDto[];
+  stage_history: TrackerReturnDetailStageHistoryDto[];
+  activity_logs: TrackerReturnDetailActivityLogDto[];
+}
+
+export interface CreateTicketCommentDto {
+  comment: string;
 }

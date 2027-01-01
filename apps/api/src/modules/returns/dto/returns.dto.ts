@@ -24,6 +24,7 @@ import {
   type ConfirmAttachmentDto,
   type CreateReturnLineItemDto,
   type CreateReturnTicketDto,
+  type CreateTicketCommentDto,
   type SignedUploadUrlRequestDto,
 } from '@revlog/shared-types';
 
@@ -165,4 +166,11 @@ export class ConfirmAttachmentInputDto implements ConfirmAttachmentDto {
   @IsNotEmpty()
   @MaxLength(512)
   storagePath!: string;
+}
+
+export class CreateTicketCommentInputDto implements CreateTicketCommentDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1000)
+  comment!: string;
 }

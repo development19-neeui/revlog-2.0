@@ -9,6 +9,7 @@ import {
   RETURN_TICKETS_METADATA_DEPENDENCY_CHECKER,
   ReturnsService,
 } from './returns.service';
+import { TrackerDashboardService } from './tracker-dashboard.service';
 
 // Register `return_tickets` metadata delete-protection checker globally so
 // deleting any metadata referenced by a return throws 409 Conflict.
@@ -19,7 +20,7 @@ MetadataService.registerGlobalDependencyChecker(
 @Module({
   imports: [AuthModule, MasterDataModule, DoaModule, StorageModule],
   controllers: [ReturnsController],
-  providers: [ReturnsService],
-  exports: [ReturnsService],
+  providers: [ReturnsService, TrackerDashboardService],
+  exports: [ReturnsService, TrackerDashboardService],
 })
 export class ReturnsModule {}

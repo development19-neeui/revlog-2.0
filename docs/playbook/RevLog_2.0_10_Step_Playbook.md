@@ -12,8 +12,7 @@ Before writing any code, all ambiguities across the BRD, Technical Architecture,
 | Domain / Topic | Locked Requirement / Decision | Architecture & Schema Impact   |
 | :---- | :---- | :---- |
 | **Legacy MongoDB Migration** | Deferred out of the 10-step build; will be executed later as a separate initiative. | Retain nullable legacy\_mongo\_id columns and app\_users.auth\_user\_id abstraction (LP-13); remove missing migration doc paths from GEMINI.md. |
-| **Product Pricing & Return Value** | `products.price >= 0` pre-fills `initial_value = SUM(product.price * qty)` as a reference (`calculated_value`), editable by the Initiator before submission, while snapshotting `unit_price_snapshot` on `return_line_items` (LP-08). | Store `products.price`, `return_tickets.calculated_value` & `initial_value`, and `return_line_items.unit_price_snapshot`; log `VALUE_OVERRIDDEN` when overridden. |
-| **Return Code & Line-Item Invoices** | Custom sequential `return_code` `{BRAND_3}-{RETURN_TYPE_2}-{YYYYMMDD}-{COUNTER}` (daily IST reset per brand, 3-digit zero-padded auto-expanding to 4+ digits). `invoice_number` and `invoice_date` are mandatory for initiated items (`is_excess_item = false`) and nullable only for Step 8 excess items (`is_excess_item = true`, LP-07). | Add `brands.brand_code VARCHAR(3)`, optional `custom_metadata.meta.short_code` (`2` uppercase alphanumeric chars) on `RETURN_TYPE`, `return_code_counters` + `next_return_code()`, and conditional `CHECK` constraint on `return_line_items`. |
+| **Product Pricing & Return Value** | No product pricing in schema. Return Value is entered manually by the Initiator during return creation. | Omit unit\_price from products and unit\_price\_snapshot from return\_line\_items. Require manual initial\_value input (LP-08 resolved). |
 | **Authentication** | Strict Google Sign-In only for all user types (Super Admin, Brand Admin, Business Users, Transporters). | Supabase Google OAuth only. No username/password or email OTP fallback (LP-04 closed). |
 | **Super Admin Governance & Brand Switcher** | Super Admins can Approve, Reject, or place Brands **On Hold** at any time, manage the Super Admin email list dynamically, and switch into any Brand in strict **Read-Only** mode. | Add ON\_HOLD to brands.status; create super\_admin\_allowlist table (seeded from .env); enforce Read-Only guard & RLS for Super Admin brand inspection. |
 | **User & Transporter Brand Binding** | Brand Admins & Business Users belong to **one brand only** (no Brand Switcher). Transporters can be onboarded by **multiple brands** and see a unified queue of assigned returns across all their brands. | Enforce single-brand uniqueness for internal users; allow multi-brand rows in transporters linked by email; expose brand\_name in v\_transporter\_tickets. |
@@ -68,7 +67,7 @@ Each step delivers a vertical, runnable increment of RevLog 2.0 while closing ma
 | **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update (no pricing), Dealers CRUD, Multi-Region Transporters CRUD. | LP-08 (Pricing removed) | Gemini 4 Neon |
 | **Step 4** | Live DOA Matrix & Stage TAT Settings | DOA Matrix builder with slab-overlap validation, optional sub-reason, live sequential evaluator \+ unit tests, per-stage TAT & escalation interval settings. | LP-05, LP-06 | Gemini 4 Carbon |
 | **Step 5** | Tracker Return Creation Wizard, Bulk Items & Uploads | iPad-first step-by-step Return Wizard, multi-invoice/product entry, Excel bulk item validation, image compression, signed Storage uploads, Direct-to-Warehouse bypass. | LP-07, LP-08, LP-09 | Gemini 4 Neon |
-| **Step 6** | Operational Dashboard, Search, TAT Filters & Audit Timeline | Minimal operational dashboard with stage KPI counts, drill-down, Return ID/Dealer search, Date/Value/Stage/In-charge/TAT filters, Ticket Detail & Activity Log. | Read-Only Super Admin Verified | Gemini 4 Neon |
+| **Step 6** | Operational Dashboard, Search, Right-Side TAT Filters & Audit Timeline | Minimal iPad operational dashboard (`/tracker`) with tappable KPI tiles, `<app-filter-drawer>` (Date/Value/Stage/Region/Return Type/Searchable In-charge/TAT), `<app-skeleton>` loaders, `IN_TRANSIT` ETA-aware overdue logic, `/tracker/returns/:id` detail view + signed attachment lightbox, and RBAC-guarded comments (`GENERAL`-only read-only). | Read-Only Super Admin & `GENERAL` Guardrails Verified | Gemini 4 Neon |
 | **Step 7** | Live DOA Approvals & Isolated Multi-Brand Transporter Portal | Approve/Reject/Re-assign workflow, region-based transporter auto/manual assignment (with zero-region guard), isolated multi-brand Transporter pickup & docket flow. | LP-02, LP-10 | Gemini 4 Carbon |
 | **Step 8** | Warehouse Receipt, Inspection (Excess Items), Closure & Overrides | Box-level Warehouse Receipt, item-level Inspection \+ Excess Product capture, Two-Step Closure (CNAF/FOC/Warranty/Reject) with variance display, Admin Stage Jump & Force Close. | 409 Immutability & Audit Trail | Gemini 4 Carbon |
 | **Step 9** | Notifications (Resend \+ Realtime), TAT Escalations & Insights Views | Branded 3-stage Dealer emails, internal emails, Supabase Realtime notification bell, pg\_cron stage-threshold & ETA-based IN\_TRANSIT escalations, Insights SQL views. | LP-11, LP-14, LP-15 | Gemini 4 Carbon |
@@ -1112,39 +1111,187 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
 > * Upload a high-res photo (\>2 MB) and confirm frontend compression shrinks it before uploading to Supabase Storage; test the 5-file cap warning.  
 > * Create a second return with **"Directly received at warehouse"** checked and confirm it lands directly in CLOSURE\_TYPE\_PENDING with insp\_\*\_qty pre-populated.
 
-### **Step 6: Minimal Operational Dashboard, Search, TAT Filters & Ticket Detail Audit Timeline**
+### **Step 6: Minimal Operational Dashboard, Search, Right-Side TAT Filters & Ticket Detail Audit Timeline**
 
 > * **Recommended AI Pro Model:** Gemini 4 Neon  
 > * **Skill to Invoke:** build-vertical-slice  
 > * **Inputs / Documents to Attach:**  
-  * docs/brd/RevLog 2.0 \- Business Requirements Document (BRD).md (Focus: FR-009, FR-010, FR-021)  
-  * docs/standards/engineering\_and\_code\_standards.md  
-> * **Workable Deliverable:** Fast, lightweight iPad operational dashboard with live KPI counts, multi-criteria filtering, and complete ticket inspection & commenting timeline.
+  * GEMINI.md  
+  * .agents/rules/revlog-standards.md  
+  * .agents/skills/build-vertical-slice/SKILL.md  
+  * docs/brd/RevLog 2.0 \- Business Requirements Document (BRD).md *(Focus: FR-009, FR-010, FR-021)*  
+  * docs/architecture/technical\_architecture\_and\_db.md  
+  * docs/design/DESIGN\_SYSTEM.md  
+  * docs/playbook/RevLog\_2.0\_10\_Step\_Playbook.md  
+> * **Workable Deliverable:** iPad-first /tracker dashboard with tappable stage KPI tiles, "My Action Items" toggle, \<app-filter-drawer\> (Date, Value, Stage, Region, Return Type, Searchable Assigned In-charge, TAT), \<app-skeleton\> loaders, /tracker/returns/:id detail view with invoice-grouped line items, signed attachment lightbox, and RBAC-guarded Activity Log & Comments timeline.
 
 **Antigravity Prompt (Copy & Paste):**
 
-``Using the `build-vertical-slice` skill, implement **Step 6 (Minimal Operational Dashboard, Search, TAT Filters & Ticket Detail Timeline)** in `/tracker`.``
+``Using the `build-vertical-slice` skill and following `.agents/rules/revlog-standards.md`, `GEMINI.md`, and `docs/design/DESIGN_SYSTEM.md`, implement **Step 6 (Minimal Operational Dashboard, Search, TAT Filters & Ticket Detail Audit Timeline)** in `/tracker` and `/tracker/returns/:id`, fully aligned with our Step 2A–5 architecture.``
 
-``1. **NestJS API (`apps/api/src/modules/returns/`):**``  
-   ``- `GET /api/v1/tracker/dashboard/summary`: Returns lightweight counts grouped by stage (`OPEN_TODAY`, `APPROVAL`, `TRANSPORT_ASSIGN`, `PICKUP_PENDING`, `IN_TRANSIT`, `WAREHOUSE_RECEIPT`, `INSPECTION`, `CLOSURE_PENDING`, `CLOSED`, `REJECTED`) plus overdue counts (`>24h`, `>48h`, `STAGE_BREACHED`). Zero heavy analytics or Excel exports.``  
-   ``- `GET /api/v1/tracker/returns`: Paginated operational list supporting:``  
-     ``- Search: `return_code`, `dealer_name`, `dealer_code`.``  
-     ``- Filters: `dateFrom`, `dateTo`, `minValue`, `maxValue`, `stage`, `assignedUserId`, `tatFilter` (`GT_24H`, `GT_48H`, `STAGE_OVERDUE`).``  
-     ``- Each row returns: `return_code`, `dealer_name`, `dealer_code`, `current_stage`, `initial_value`, `assigned_user_name`, `assigned_user_phone` (clickable `tel:` link), `elapsed_total_hours`, `elapsed_stage_hours`, `is_stage_overdue`, `created_at`.``  
-   ``- `GET /api/v1/tracker/returns/:id`: Full ticket detail (header, grouped invoices/line items, attachments per stage with signed download/preview URLs, stage history with stage TATs, and chronological `ticket_activity_logs`).``  
-   ``- `POST /api/v1/tracker/returns/:id/comments`: Allows internal brand users to post comments to `ticket_activity_logs` (blocked for Super Admin Read-Only mode and blocked with `409 Conflict` if ticket is `CLOSED`/`REJECTED`).``
+``> **Schema Note:** All 5 core ticket tables (`return_tickets`, `return_line_items`, `ticket_attachments`, `ticket_stage_history`, `ticket_activity_logs`) already exist from Step 5. Do NOT create unnecessary schema migrations. Use the exact Step 3A–5 column names (`dealers.code`, `return_line_items.product_code`, `unit_price_snapshot`, `return_tickets.calculated_value`, `initial_value`, `return_code`, and `user_brand_memberships.roles TEXT[]` / `is_brand_admin`).``
 
-``2. **Angular iPad-First UI (`apps/web/src/app/features/tracker/`):**``  
-   ``- **Operational Dashboard (`/tracker`):** Compact KPI count tiles (tapping any tile filters the list below), quick search bar, collapsible filter drawer (Date Range, Value Range, Stage, Assigned In-charge, TAT), and high-readability ticket cards/table with color-coded TAT badges (using `var(--color-status-*)` tokens).``  
-   ``- **Ticket Detail View (`/tracker/returns/:id`):** Stage progress stepper, read-only summary of all completed stages, attachment lightbox preview, and chronological **Activity Log & Comments** timeline.``
+`---`
 
-``3. **Tests:** Jest tests for dashboard filter queries and comment immutability (`409 Conflict`). Vitest tests for dashboard filter state signals and TAT badge rendering.``
+`### Task 1: Sync Project Documentation`
 
-**Step 6 Verification Checklist (Before Proceeding):**
+``- Update Step 6 in `docs/playbook/RevLog_2.0_10_Step_Playbook.md` to reflect the `<app-filter-drawer>` right-side filter standard, `<app-skeleton>` loaders, `GENERAL`-only read-only comment restriction, and `IN_TRANSIT` ETA-aware overdue calculation.``
 
-> * Verify dashboard stage counts match the tickets created in Step 5; click a KPI tile to drill down.  
-> * Test search by Return ID, Dealer Name, and Dealer Code, plus filters for Value Range, Stage, and Assigned In-charge.  
-> * Open a ticket, add a comment to the Activity Log, and verify Super Admin in switched Brand mode can view everything but cannot post comments.
+`---`
+
+``### Task 2: Shared Types (`packages/shared-types/`)``
+
+`Add DTOs and interfaces for:`
+
+``- `TrackerDashboardSummaryDto` (counts for `OPEN_TODAY`, `ASSIGNED_TO_ME`, `APPROVAL`, `TRANSPORT_ASSIGN`, `PICKUP_PENDING`, `IN_TRANSIT`, `WAREHOUSE_RECEIPT`, `INSPECTION`, `CLOSURE_PENDING` [sum of `CLOSURE_TYPE_PENDING` + `CLOSURE_SETTLEMENT`], `CLOSED`, `REJECTED`, plus overdue counts `GT_24H`, `GT_48H`, `STAGE_BREACHED`).``
+
+``- `TrackerReturnListQueryDto` (`page`, `limit`, `search`, `dateFrom`, `dateTo`, `minValue`, `maxValue`, `stage`, `regionId`, `returnTypeId`, `assignedUserId`, `myActionItems`, `tatFilter`: `'GT_24H' | 'GT_48H' | 'STAGE_OVERDUE'`).``
+
+``- `TrackerReturnListItemDto` (`id`, `return_code`, `dealer_name`, `dealer_code`, `region_name`, `return_type_name`, `current_stage`, `initial_value`, `calculated_value`, `assigned_user_id`, `assigned_user_name`, `assigned_user_phone`, `is_direct_to_warehouse`, `elapsed_total_hours`, `elapsed_stage_hours`, `stage_threshold_hours`, `is_stage_overdue`, `created_at`).``
+
+``- `TrackerReturnDetailDto` (full ticket header with resolved metadata labels + brand Group Aliases, matched `RETURN_VALUE` slab, `Purchase Duration`, Dealer & Region details, line items grouped by `invoice_number` + `invoice_date` including `product_code`, `product_name`, `unit_price_snapshot`, `init_*_qty`, and `insp_*_qty`, stage-grouped `ticket_attachments` with 15-minute signed preview/download URLs, `ticket_stage_history` with per-stage elapsed hours, and chronological `ticket_activity_logs`).``
+
+``- `CreateTicketCommentDto` (`comment: string`, trimmed non-empty, max 1000 chars).``
+
+`---`
+
+``### Task 3: NestJS Tracker Operational & Detail API (`apps/api/src/modules/returns/`)``
+
+``Apply `SupabaseAuthGuard`, `TenantGuard`, `RolesGuard`, and `ReadOnlySuperAdminGuard` consistently. All read endpoints (`GET`) are accessible to approved internal brand users (including `GENERAL`, Co-Brand Admins, and Super Admins in Read-Only mode) strictly scoped to `brand_id`.``
+
+``1. **TAT & Overdue Helper (`computeTicketTat`):**``
+
+   ``- Load the brand's `stage_tat_settings` (falling back to the Step 4 defaults for any unconfigured stage).``
+
+   ``- `elapsed_total_hours`: hours from `return_tickets.created_at` to `closed_at ?? now()`.``
+
+   ``- `elapsed_stage_hours`: hours from the latest open `ticket_stage_history.entered_at` (fallback `return_tickets.last_activity_at` / `created_at`) to `now()` (0 or frozen for `CLOSED`/`REJECTED`/`CANCELLED`).``
+
+   ``- `is_stage_overdue`: `false` for terminal stages (`CLOSED`, `REJECTED`, `CANCELLED`). For `IN_TRANSIT`, if `escalate_after_eta_only === true` and no ETA is recorded yet (Step 7 will populate ETA), evaluate safely to `false`. For all other active stages, evaluate `elapsed_stage_hours > threshold_hours`.``
+
+``2. **`GET /api/v1/tracker/dashboard/summary`:**``
+
+   ``- Return lightweight stage and overdue counts for the active `brand_id` (`OPEN_TODAY` using IST date boundary, `ASSIGNED_TO_ME` where `assigned_user_id === currentUser.id` and stage is non-terminal, each stage count with `CLOSURE_PENDING` aggregating `CLOSURE_TYPE_PENDING` + `CLOSURE_SETTLEMENT`, plus `GT_24H`, `GT_48H`, and `STAGE_BREACHED`). Zero heavy analytics or Excel exports.``
+
+``3. **`GET /api/v1/tracker/returns`:**``
+
+   ``- Paginated operational list (`page`, `limit`, default `limit = 20`, ordered by `last_activity_at DESC`).``
+
+   ``- Search (`search`): case-insensitive match against `return_tickets.return_code`, `dealers.name`, or `dealers.code`.``
+
+   ``- Filters: `dateFrom`, `dateTo`, `minValue`, `maxValue`, `stage` (support `'CLOSURE_PENDING'` mapping to `IN ('CLOSURE_TYPE_PENDING', 'CLOSURE_SETTLEMENT')` as well as individual stages), `regionId`, `returnTypeId`, `assignedUserId`, `myActionItems=true` (filters `assigned_user_id === currentUser.id` and active stages), and `tatFilter` (`GT_24H`, `GT_48H`, `STAGE_OVERDUE`).``
+
+   ``- Include `assigned_user_phone` so the iPad UI renders clickable `tel:` call links.``
+
+``4. **`GET /api/v1/tracker/returns/:id`:**``
+
+   ``- Verify ticket belongs to active `brand_id` (`404` otherwise).``
+
+   ``- Return full ticket detail: header with resolved metadata names (Region, Return Type, Return Reason, Sub-Reason, Purchase Duration, Return Value Slab) + brand `metadata_group_settings` aliases, Dealer details (`code`, `name`, `phone`, `address`), `calculated_value` & `initial_value` (with `is_value_overridden: initial_value !== calculated_value`), `return_line_items` (ordered by `invoice_date`, `invoice_number`, `product_code`), `ticket_stage_history` (with per-stage duration hours), chronological `ticket_activity_logs` (with actor names/codes), and `ticket_attachments` enriched with **15-minute signed URLs** (`createSignedUrl(storage_path, 900)`) from the private `revlog-attachments` bucket.``
+
+``5. **`POST /api/v1/tracker/returns/:id/comments`:**``
+
+   ``- **RBAC:** Blocked by `ReadOnlySuperAdminGuard` (`403` for Super Admins). Also verify the user has `is_brand_admin === true` OR at least one operational stage role (`INITIATOR`, `APPROVER`, `WAREHOUSE_INCHARGE`, `INSPECTION_INCHARGE`, `CLOSURE_CNAF`, `CLOSURE_FOC`, `CLOSURE_WARRANTY`) in `user_brand_memberships.roles`. Reject **`GENERAL`-only** users with `403 Forbidden` (*"General users have read-only access and cannot post comments"*).``
+
+   ``- **Immutability Guard:** If `ticket.current_stage` is `'CLOSED'`, `'REJECTED'`, or `'CANCELLED'`, reject with `409 Conflict` (*"Cannot add comments to a closed or rejected return"*).``
+
+   ``- Insert into `ticket_activity_logs` (`event_type: 'COMMENT'`, `actor_user_id`, `message: comment`) and update `return_tickets.last_activity_at = now()`.``
+
+`---`
+
+``### Task 4: Angular iPad-First UI (`apps/web/src/app/features/tracker/`)``
+
+``Follow `docs/design/DESIGN_SYSTEM.md`, Stitch tokens (zero hardcoded hex colors), Safari custom `<select>`, reusable `<app-skeleton>` gradient shimmer loaders (zero `"Loading..."` text), reusable `<app-filter-drawer>`, `>= 44px` iPad touch targets, `ChangeDetectionStrategy.OnPush`, Signals, and `@if`/`@for`. Use Step 4A's clean stage labels (no `"Stage 2 / 3a"` prefixes): `Approval`, `Transporter Assignment`, `Pickup Pending`, `In Transit`, `Warehouse Receipt`, `Inspection`, `Closure Type Selection`, `Closure Settlement`, `Closed`, `Rejected`.``
+
+``1. **Operational Dashboard (`/tracker`):**``
+
+   ``- **Tappable KPI Count Tiles:** Responsive compact grid of KPI tiles (`Open Today`, `Assigned to Me`, `Stage Overdue`, `Approval`, `Transporter Assignment`, `Pickup Pending`, `In Transit`, `Warehouse Receipt`, `Inspection`, `Closure Pending`, `Closed`, `Rejected`) with `<app-skeleton variant="card">` while loading. Tapping any tile highlights it as active and filters the ticket list below (tapping again clears that tile filter).``
+
+   `- **Uniform List Toolbar (Inside List Card Header):**`
+
+     ``- Inline search input (`Search Return Code, Dealer Name, or Code...`).``
+
+     ``- Quick `"My Action Items"` toggle pill.``
+
+     ``- `Filter` button (with active filter count badge) opening `<app-filter-drawer>`.``
+
+     `- Record count badge.`
+
+     ``- Primary **`+ Create Return`** CTA button inside the list header toolbar (visible only to `INITIATOR` or Brand Admin / Co-Brand Admin; hidden/disabled for `GENERAL`-only users and Super Admin Read-Only mode).``
+
+   ``- **Right-Side `<app-filter-drawer>`:**``
+
+     ``- `Date Range` (`From` / `To`), `Value Range` (`Min` / `Max`), `Stage`, `Region` (labeled with brand's custom `REGION` alias), `Return Type` (labeled with brand's custom alias), `Assigned In-charge` (reusing the Step 4A searchable user combobox matching by User Code, Name, or Email), and `TAT Status` (`All`, `> 24 Hours`, `> 48 Hours`, `Stage Overdue`).``
+
+     ``- Apply only on clicking **`Apply Filters`** (plus `Clear` button).``
+
+   `- **Responsive Ticket List (Table on Desktop / Landscape iPad, High-Readability Cards on Portrait iPad / Phone):**`
+
+     ``- Show `<app-skeleton variant="table">` while loading.``
+
+     ``- Display: `Return Code`, `Dealer (Name & Code)`, `Region` & `Return Type`, `Stage` badge, `Initial Value`, `Assigned In-charge` with clickable `tel:` phone link, and color-coded **TAT Badge** (`var(--color-status-success)` / `var(--color-status-warning)` / `var(--color-status-danger)` when `is_stage_overdue` or `>48h`), plus a subtle `"Direct to Warehouse"` pill when applicable.``
+
+     ``- Clicking any row/card navigates to `/tracker/returns/:id`.``
+
+     ``- Clean pagination controls (`Previous` / `Next`, page indicator).``
+
+``2. **Ticket Detail & Audit Timeline (`/tracker/returns/:id`):**``
+
+   ``- Full `<app-skeleton>` loading state while fetching ticket details.``
+
+   ``- **Header & Stage Progress Stepper:** Displays `return_code`, current stage badge, TAT overdue badge, Direct-to-Warehouse badge (if true), Dealer summary card (`code`, `name`, clickable `tel:` phone, address), and a clean horizontal/scrollable workflow progress stepper using clean stage labels.``
+
+   `- **Value & Classification Summary:**`
+
+     ``- Displays **Initial Return Value** alongside **Calculated Reference Value** (showing a subtle `"Manually Adjusted"` indicator when they differ), matched `RETURN_VALUE` slab badge, `Region`, `Return Type`, `Return Reason`, `Sub-Reason` (if set), `Purchase Duration` (if set), and `Description`—all labeled using the brand's custom **Group Aliases**.``
+
+   `- **Invoices & Line Items Section:**`
+
+     ``- Group line items cleanly by `Invoice #` & `Invoice Date`.``
+
+     ``- Show `Product Code`, `Product Name`, `Unit Price` snapshot, `Initiated Qty` (`Total`, `OK`, `Scrap`, `Damaged`), and conditionally show `Inspected Qty` (`Total`, `OK`, `Scrap`, `Damaged`) whenever `insp_total_qty !== null` (such as on Direct-to-Warehouse tickets).``
+
+   `- **Attachments Gallery & Lightbox Preview:**`
+
+     ``- Grouped by stage (`Initiation`, etc.) with file thumbnails/icons and file sizes.``
+
+     `- Tapping an image opens an in-app **Lightbox Modal** using the 15-minute signed URL (with Escape/backdrop close); tapping a PDF opens it cleanly in a new tab / preview viewer compatible with iPad Safari.`
+
+   `- **Stage History & Chronological Activity Log / Comments Timeline:**`
+
+     `- Stage History panel showing each stage entered, assigned user, action taken, and time spent in stage.`
+
+     ``- Chronological **Activity Log & Comments** timeline showing system events (`CREATED`, `VALUE_OVERRIDDEN`, `DIRECT_TO_WAREHOUSE_BYPASS`, `ATTACHMENT_ADDED`) and user comments distinctly.``
+
+     `- **Add Comment Box:** Shown only to users with operational stage roles or Brand Admin / Co-Brand Admin access when the ticket is open.`
+
+       ``- For `GENERAL`-only users or Super Admin Read-Only mode: display a clean read-only notice (no active submit input).``
+
+       ``- For `CLOSED` / `REJECTED` / `CANCELLED` tickets: show a locked `"Ticket is closed — comments are disabled"` banner.``
+
+`---`
+
+`### Task 5: Tests & Quality Gates`
+
+``- **Jest (`apps/api`):** Unit tests covering:``
+
+  ``- `GET /api/v1/tracker/dashboard/summary` counts (`OPEN_TODAY`, `ASSIGNED_TO_ME`, `CLOSURE_PENDING` aggregation, `STAGE_BREACHED`, and `IN_TRANSIT` returning `is_stage_overdue = false` when `escalate_after_eta_only = true` and no ETA exists).``
+
+  ``- `GET /api/v1/tracker/returns` search (`return_code`, `dealer_name`, `dealers.code`) and filters (`dateFrom`/`dateTo`, `minValue`/`maxValue`, `stage`, `regionId`, `returnTypeId`, `assignedUserId`, `myActionItems`, `tatFilter`).``
+
+  ``- `GET /api/v1/tracker/returns/:id` returning signed attachment URLs and rejecting cross-brand access (`404`).``
+
+  ``- `POST /api/v1/tracker/returns/:id/comments`: succeeds for operational user / Co-Brand Admin, returns `403 Forbidden` for `GENERAL`-only user and Super Admin Read-Only mode, and returns `409 Conflict` when ticket is `CLOSED` or `REJECTED`.``
+
+``- **Vitest (`apps/web`):** Unit tests covering:``
+
+  ``- Dashboard KPI tile tap toggling active stage filter and `<app-filter-drawer>` apply/clear state signals.``
+
+  `- TAT badge color/overdue rendering.`
+
+  ``- Ticket detail value-override indicator, invoice grouping, and comment box hidden/disabled for `GENERAL`-only users and closed tickets.``
+
+``- Run `npm run lint`, `npm run typecheck`, and `npm run test` — resolve all errors before finishing.``
 
 ### **Step 7: Sequential Live DOA Approval & Isolated Multi-Brand Transporter Portal**
 
@@ -1353,19 +1500,12 @@ Save this section into docs/playbook/RevLog\_2.0\_Locked\_DDL\_Addendum.sql so A
   `UNIQUE (brand_id, stage)`  
 `);`
 
-`-- 3. Daily IST Return Code Counter, Tickets, Line Items, Stage Attachments & Audit Logs (Step 5)`  
-`CREATE TABLE return_code_counters (`  
-  `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,`  
-  `counter_date DATE NOT NULL,`  
-  `last_seq INT NOT NULL DEFAULT 0,`  
-  `PRIMARY KEY (brand_id, counter_date)`  
-`);`
-
+`-- 3. Stage Attachments (Step 5)`  
 `CREATE TABLE ticket_attachments (`  
   `id UUID PRIMARY KEY DEFAULT gen_random_uuid(),`  
   `ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,`  
   `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,`  
-  `stage TEXT NOT NULL,`  
+  `stage TEXT NOT NULL CHECK (stage IN ('INITIATION', 'WAREHOUSE', 'INSPECTION', 'CLOSURE')),`  
   `file_name TEXT NOT NULL,`  
   `file_type TEXT NOT NULL,`  
   `file_size_bytes INT NOT NULL CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880),`  
