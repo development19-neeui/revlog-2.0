@@ -12,7 +12,8 @@ Before writing any code, all ambiguities across the BRD, Technical Architecture,
 | Domain / Topic | Locked Requirement / Decision | Architecture & Schema Impact   |
 | :---- | :---- | :---- |
 | **Legacy MongoDB Migration** | Deferred out of the 10-step build; will be executed later as a separate initiative. | Retain nullable legacy\_mongo\_id columns and app\_users.auth\_user\_id abstraction (LP-13); remove missing migration doc paths from GEMINI.md. |
-| **Product Pricing & Return Value** | No product pricing in schema. Return Value is entered manually by the Initiator during return creation. | Omit unit\_price from products and unit\_price\_snapshot from return\_line\_items. Require manual initial\_value input (LP-08 resolved). |
+| **Product Pricing & Return Value** | `products.price >= 0` pre-fills `initial_value = SUM(product.price * qty)` as a reference (`calculated_value`), editable by the Initiator before submission, while snapshotting `unit_price_snapshot` on `return_line_items` (LP-08). | Store `products.price`, `return_tickets.calculated_value` & `initial_value`, and `return_line_items.unit_price_snapshot`; log `VALUE_OVERRIDDEN` when overridden. |
+| **Return Code & Line-Item Invoices** | Custom sequential `return_code` `{BRAND_3}-{RETURN_TYPE_2}-{YYYYMMDD}-{COUNTER}` (daily IST reset per brand, 3-digit zero-padded auto-expanding to 4+ digits). `invoice_number` and `invoice_date` are mandatory for initiated items (`is_excess_item = false`) and nullable only for Step 8 excess items (`is_excess_item = true`, LP-07). | Add `brands.brand_code VARCHAR(3)`, optional `custom_metadata.meta.short_code` (`2` uppercase alphanumeric chars) on `RETURN_TYPE`, `return_code_counters` + `next_return_code()`, and conditional `CHECK` constraint on `return_line_items`. |
 | **Authentication** | Strict Google Sign-In only for all user types (Super Admin, Brand Admin, Business Users, Transporters). | Supabase Google OAuth only. No username/password or email OTP fallback (LP-04 closed). |
 | **Super Admin Governance & Brand Switcher** | Super Admins can Approve, Reject, or place Brands **On Hold** at any time, manage the Super Admin email list dynamically, and switch into any Brand in strict **Read-Only** mode. | Add ON\_HOLD to brands.status; create super\_admin\_allowlist table (seeded from .env); enforce Read-Only guard & RLS for Super Admin brand inspection. |
 | **User & Transporter Brand Binding** | Brand Admins & Business Users belong to **one brand only** (no Brand Switcher). Transporters can be onboarded by **multiple brands** and see a unified queue of assigned returns across all their brands. | Enforce single-brand uniqueness for internal users; allow multi-brand rows in transporters linked by email; expose brand\_name in v\_transporter\_tickets. |
@@ -66,8 +67,6 @@ Each step delivers a vertical, runnable increment of RevLog 2.0 while closing ma
 | **Step 2** | Super Admin Governance, Brand Onboarding & User Roles | Brand registration, Super Admin Approve/Reject/Hold \+ Allowlist \+ Read-Only Brand Switcher, Business User self-onboarding & multi-role approval. | Governance & RBAC | Gemini 4 Carbon |
 | **Step 3** | Master Data & Custom Metadata Management | Hierarchical Metadata CRUD, Products CRUD \+ Excel bulk upload/update (no pricing), Dealers CRUD, Multi-Region Transporters CRUD. | LP-08 (Pricing removed) | Gemini 4 Neon |
 | **Step 4** | Live DOA Matrix & Stage TAT Settings | DOA Matrix builder with slab-overlap validation, optional sub-reason, live sequential evaluator \+ unit tests, per-stage TAT & escalation interval settings. | LP-05, LP-06 | Gemini 4 Carbon |
-| **Step 4A** | DOA & Stage TAT UX Refinements | DOA Clone rule, searchable approver combobox, right-side `<app-filter-drawer>`, single-row TAT `PATCH`, Safari custom `<select>`. | UX & Accessibility | Gemini 4 Neon |
-| **Step 4B** | Admin UI Uniformity, Status & Shimmer Skeletons | `dealers.status` & `transporters.status` Active/Inactive + Excel dropdowns, Products filter drawer, Users tabular directory + Manage User modal, Metadata left sidebar, `<app-skeleton>` across all screens. | Master Data Lifecycle & UX | Gemini 4 Neon |
 | **Step 5** | Tracker Return Creation Wizard, Bulk Items & Uploads | iPad-first step-by-step Return Wizard, multi-invoice/product entry, Excel bulk item validation, image compression, signed Storage uploads, Direct-to-Warehouse bypass. | LP-07, LP-08, LP-09 | Gemini 4 Neon |
 | **Step 6** | Operational Dashboard, Search, TAT Filters & Audit Timeline | Minimal operational dashboard with stage KPI counts, drill-down, Return ID/Dealer search, Date/Value/Stage/In-charge/TAT filters, Ticket Detail & Activity Log. | Read-Only Super Admin Verified | Gemini 4 Neon |
 | **Step 7** | Live DOA Approvals & Isolated Multi-Brand Transporter Portal | Approve/Reject/Re-assign workflow, region-based transporter auto/manual assignment (with zero-region guard), isolated multi-brand Transporter pickup & docket flow. | LP-02, LP-10 | Gemini 4 Carbon |
@@ -846,44 +845,265 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
   \- \`/admin/metadata\` grouped left sidebar switching \+ opening the Add/Edit modal.  
 \- Run \`npm run lint\`, \`npm run typecheck\`, and \`npm run test\` — resolve all errors before finishing.
 
-### **Step 5: RevLog Tracker — iPad-First Return Creation Wizard, Bulk Item Upload & Compressed Attachments**
+### **Step 5: RevLog Tracker — iPad-First Return Creation Wizard, Atomic Bulk Items & Compressed Attachments**
 
-> * **Recommended AI Pro Model:** Gemini 4 Neon  
+> * **Recommended AI Pro Model:** Gemini 4 Carbon  
 > * **Skill to Invoke:** build-vertical-slice  
 > * **Inputs / Documents to Attach:**  
-  * docs/brd/RevLog 2.0 \- Business Requirements Document (BRD).md (Focus: FR-011 to FR-014)  
-  * docs/architecture/technical\_architecture\_and\_db.md (Section 3.3 & Section 4.4)  
-  * docs/architecture/loopholes\_and\_fixes\_register.md (Focus: LP-07, LP-08, LP-09)  
-  * Section 5 of this Playbook (Locked DDL for ticket\_attachments)  
-> * **Loopholes Addressed:** LP-07, LP-08 (Manual Value), LP-09
+* GEMINI.md  
+* .agents/rules/revlog-standards.md  
+* .agents/skills/build-vertical-slice/SKILL.md  
+* docs/brd/RevLog 2.0 \- Business Requirements Document (BRD).md *(Focus: FR-011 to FR-014)*  
+* docs/architecture/technical\_architecture\_and\_db.md *(Section 3.3 & Section 4.4)*  
+* docs/architecture/loopholes\_and\_fixes\_register.md *(Focus: LP-07, LP-08, LP-09)*  
+* docs/design/DESIGN\_SYSTEM.md  
+* docs/playbook/RevLog\_2.0\_10\_Step\_Playbook.md  
+> * **Loopholes Addressed:** LP-07, LP-08, LP-09  
+> * Workable output: 5-step iPad wizard (/tracker/create), custom BRD-RT-YYYYMMDD-001 atomic return codes, active-only Dealer/Product comboboxes, mandatory invoice fields, price \* qty pre-filled/overridable Return Value with unit\_price\_snapshot, atomic Bulk Item .xlsx validation, client-side compressed Supabase Storage uploads (5 files / 5 MB), live DOA routing, and Direct-to-Warehouse bypass (CLOSURE\_TYPE\_PENDING).
 
 **Antigravity Prompt (Copy & Paste):**
 
-``Using the `build-vertical-slice` skill, implement **Step 5 (iPad-First Return Creation Wizard, Bulk Item Upload & Storage Attachments)** in `/tracker/create`.``
+``Using the `build-vertical-slice` skill and following `.agents/rules/revlog-standards.md`, `GEMINI.md`, and `docs/design/DESIGN_SYSTEM.md`, implement **Step 5 (iPad-First Return Creation Wizard, Atomic Bulk Item Upload & Compressed Storage Attachments)** in `/tracker/create`, fully aligned with our Step 2A–4B architecture.``
 
-``1. **Database Migration (`supabase/migrations/*_step5_return_tickets_core.sql`):**``  
-   ``- Create `return_tickets` (exact columns from architecture doc; `initial_value NUMERIC(12,2) NOT NULL`, `final_closed_value`, generated `value_variance`, `is_direct_to_warehouse`, `is_incomplete_return`, `current_stage`, `assigned_user_id`, `assigned_transporter_id`, `last_activity_at`, `created_at`, `closed_at`).``  
-   ``- Create `return_line_items` (nullable `invoice_number`, nullable `invoice_date`, `product_sku`, `is_excess_item BOOLEAN DEFAULT false`, `init_*_qty`, `insp_*_qty`, strict `CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty)` and `CHECK (insp_total_qty IS NULL OR insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty)` — LP-07). **No `unit_price_snapshot` column.**``  
-   ``- Create `ticket_attachments` (`id`, `ticket_id`, `brand_id`, `stage`, `file_name`, `file_type`, `file_size_bytes CHECK <= 5242880`, `storage_path`, `uploaded_by`, `created_at`).``  
-   ``- Create `ticket_stage_history` and `ticket_activity_logs` with composite indexes.``  
-   ``- Create Supabase Storage bucket `revlog-attachments` (private) with brand-scoped RLS.``
+`### Task 1: Sync Project Documentation`
 
-``2. **NestJS API (`apps/api/src/modules/returns/` & `storage/`):**``  
-   ``- `POST /api/v1/tracker/storage/signed-upload-url`: Validates `fileSize <= 5 MB` and `existingStageCount < 5`; returns signed upload URL for `{brand_id}/{ticket_id}/{stage}/{uuid}-{filename}`.``  
-   ``- `POST /api/v1/tracker/returns`: Validates all SKUs belong to user's brand, validates `ok + scrap + damaged == total` per item, validates manual `initial_value >= 0`, generates sequential `return_code` (e.g., `RL-2026-0001`).``  
-     ``- **Normal Flow:** Calls `DoaService.resolveNextApprover()` to set `current_stage = 'APPROVAL'` and `assigned_user_id = firstApprover`, creates initial `ticket_stage_history` and `ticket_activity_logs` (`CREATED`).``  
-     ``- **Direct-to-Warehouse Bypass (LP-09):** When `is_direct_to_warehouse = true`, auto-copy `init_*_qty` into `insp_*_qty` on all line items, set `current_stage = 'CLOSURE_TYPE_PENDING'`, assign to Brand Admin, and log automated system entry in `ticket_activity_logs`.``  
-   ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parses uploaded `.xlsx` template (`Invoice Number`, `Invoice Date`, `Product SKU`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty`), validates SKUs against brand catalog and quantity equality, returns structured valid rows + row-level error details.``
+``Update `GEMINI.md`, `docs/architecture/technical_architecture_and_db.md`, `docs/architecture/loopholes_and_fixes_register.md`, and `docs/playbook/RevLog_2.0_10_Step_Playbook.md` to lock:``
 
-``3. **Angular iPad-First Return Creation Wizard (`apps/web/src/app/features/tracker/create-return/`):**``  
-   ``- Clean 5-step guided wizard (one focused section per screen, large `>= 44px` touch targets, `ChangeDetectionStrategy.OnPush`, Signals):``  
-     `1. **Select Dealer** (searchable active brand dealers where status = true — inactive dealers hidden from new return creation while preserving historical tickets; displays auto-pulled Region).`  
-     `2. **Invoices & Products** (toggle between Manual Multi-Invoice/Multi-Product entry with live OK+Scrap+Damaged==Total validation OR Bulk Excel upload with downloadable template and inline red error highlighting).`  
-     `3. **Return Value & Classification** (Manual Return Value input, cascading Return Type -> Return Reason -> Optional Sub-Reason from brand Metadata, free-text Description).`  
-     ``4. **Attachments** (up to 5 files, `<= 5 MB` each; compress images on frontend with `browser-image-compression` before uploading; in-app image/PDF preview + limit warnings).``  
-     `5. **Review & Submit** (summary card + "This return is directly received at warehouse" checkbox).`
+``- Custom sequential `return_code` format: `{BRAND_3}-{RETURN_TYPE_2}-{YYYYMMDD}-{COUNTER}` (e.g., `SPT-SC-20261231-001`, daily IST reset per brand, 3-digit zero-padded auto-expanding to 4+ digits).``
 
-``4. **Tests:** Jest tests for `ReturnsService` (quantity check, SKU validation, Direct-to-Warehouse auto-copy LP-09, attachment 5-file/5MB cap). Vitest tests for Wizard step validators and bulk sheet error display. Mark LP-07, LP-08, LP-09 as `[FIXED]`.``
+``- `brands.brand_code VARCHAR(3)` and optional `custom_metadata.meta.short_code` (`2` uppercase alphanumeric chars) for `RETURN_TYPE`.``
+
+``- Mandatory `invoice_number` and `invoice_date` for all initiated line items (`is_excess_item = false`), nullable at DB level only for future Step 8 warehouse excess items (`is_excess_item = true`).``
+
+``- `return_tickets.calculated_value` alongside editable `initial_value`, plus `return_line_items.unit_price_snapshot`.``
+
+``- Mark **LP-07**, **LP-08**, and **LP-09** as `[FIXED]` in `loopholes_and_fixes_register.md`.``
+
+``### Task 2: Database Migration (`supabase/migrations/*_step5_return_tickets_core.sql`)``
+
+`1. **Brand Short Code & Daily Return Counter:**`
+
+   `` - `ALTER TABLE brands ADD COLUMN IF NOT EXISTS brand_code VARCHAR(3);` ``
+
+   ``- Backfill existing brands cleanly using the first 3 uppercase alphanumeric characters of `brands.name` (padded with `'X'` if < 3 chars), then set `NOT NULL` and `CHECK (brand_code ~ '^[A-Z0-9]{3}$')`.``
+
+   ``- Create `return_code_counters` (`brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE`, `counter_date DATE NOT NULL`, `last_seq INT NOT NULL DEFAULT 0`, `PRIMARY KEY (brand_id, counter_date)`).``
+
+   ``- Create an atomic PostgreSQL function `next_return_code(p_brand_id UUID, p_return_type_code TEXT)` using `INSERT ... ON CONFLICT (brand_id, counter_date) DO UPDATE SET last_seq = return_code_counters.last_seq + 1 RETURNING last_seq` with `counter_date = (now() AT TIME ZONE 'Asia/Kolkata')::date`, returning `{brand_code}-{UPPER(p_return_type_code)}-{YYYYMMDD}-{lpad(seq, GREATEST(3, length(seq::text)), '0')}`.``
+
+``2. **Create `return_tickets` (UUID Metadata FKs — `ON DELETE RESTRICT`):**``
+
+   `` - `id UUID PRIMARY KEY DEFAULT gen_random_uuid()` ``
+
+   `` - `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE` ``
+
+   ``- `return_code TEXT NOT NULL` (`UNIQUE (brand_id, return_code)`)``
+
+   `` - `dealer_id UUID NOT NULL REFERENCES dealers(id) ON DELETE RESTRICT` ``
+
+   `` - `region_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+   `` - `return_type_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+   `` - `return_reason_id UUID NOT NULL REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+   `` - `return_sub_reason_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+   `` - `purchase_duration_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+   `` - `return_value_slab_id UUID REFERENCES custom_metadata(id) ON DELETE RESTRICT` ``
+
+   `` - `description TEXT` ``
+
+   `` - `calculated_value NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (calculated_value >= 0)` ``
+
+   `` - `initial_value NUMERIC(12,2) NOT NULL CHECK (initial_value >= 0)` ``
+
+   `` - `final_closed_value NUMERIC(12,2) CHECK (final_closed_value IS NULL OR final_closed_value >= 0)` ``
+
+   `` - `value_variance NUMERIC(12,2) GENERATED ALWAYS AS (CASE WHEN final_closed_value IS NULL THEN NULL ELSE final_closed_value - initial_value END) STORED` ``
+
+   `` - `is_direct_to_warehouse BOOLEAN NOT NULL DEFAULT false` ``
+
+   `` - `is_incomplete_return BOOLEAN NOT NULL DEFAULT false` ``
+
+   `` - `current_stage TEXT NOT NULL CHECK (current_stage IN ('APPROVAL', 'TRANSPORT_ASSIGN', 'PICKUP_PENDING', 'IN_TRANSIT', 'WAREHOUSE_RECEIPT', 'INSPECTION', 'CLOSURE_TYPE_PENDING', 'CLOSURE_SETTLEMENT', 'CLOSED', 'REJECTED', 'CANCELLED'))` ``
+
+   `` - `assigned_user_id UUID REFERENCES app_users(id) ON DELETE RESTRICT` ``
+
+   `` - `assigned_transporter_id UUID REFERENCES transporters(id) ON DELETE RESTRICT` ``
+
+   `` - `created_by UUID NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT` ``
+
+   `` - `last_activity_at TIMESTAMPTZ NOT NULL DEFAULT now()` ``
+
+   `` - `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `closed_at TIMESTAMPTZ` ``
+
+   ``- Add composite indexes on `(brand_id, current_stage, last_activity_at DESC)`, `(brand_id, assigned_user_id, current_stage)`, and `(brand_id, dealer_id)`.``
+
+``3. **Create `return_line_items` (LP-07 & LP-08):**``
+
+   `` - `id UUID PRIMARY KEY DEFAULT gen_random_uuid()` ``
+
+   `` - `ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE` ``
+
+   `` - `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE` ``
+
+   `` - `product_id UUID NOT NULL REFERENCES products(id) ON DELETE RESTRICT` ``
+
+   ``- `product_code TEXT NOT NULL` *(snapshot of `products.code`)*``
+
+   ``- `product_name TEXT NOT NULL` *(snapshot of `products.name`)*``
+
+   `` - `unit_price_snapshot NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (unit_price_snapshot >= 0)` ``
+
+   `` - `invoice_number TEXT` ``
+
+   `` - `invoice_date DATE` ``
+
+   `` - `is_excess_item BOOLEAN NOT NULL DEFAULT false` ``
+
+   `` - `init_total_qty INT NOT NULL DEFAULT 0 CHECK (init_total_qty >= 0)` ``
+
+   `` - `init_ok_qty INT NOT NULL DEFAULT 0 CHECK (init_ok_qty >= 0)` ``
+
+   `` - `init_scrap_qty INT NOT NULL DEFAULT 0 CHECK (init_scrap_qty >= 0)` ``
+
+   `` - `init_damaged_qty INT NOT NULL DEFAULT 0 CHECK (init_damaged_qty >= 0)` ``
+
+   `` - `insp_total_qty INT CHECK (insp_total_qty IS NULL OR insp_total_qty >= 0)` ``
+
+   `` - `insp_ok_qty INT CHECK (insp_ok_qty IS NULL OR insp_ok_qty >= 0)` ``
+
+   `` - `insp_scrap_qty INT CHECK (insp_scrap_qty IS NULL OR insp_scrap_qty >= 0)` ``
+
+   `` - `insp_damaged_qty INT CHECK (insp_damaged_qty IS NULL OR insp_damaged_qty >= 0)` ``
+
+   `- **Strict Integrity Constraints:**`
+
+     `` - `CHECK (init_ok_qty + init_scrap_qty + init_damaged_qty = init_total_qty)` ``
+
+     `` - `CHECK (is_excess_item = true OR (init_total_qty > 0 AND invoice_number IS NOT NULL AND btrim(invoice_number) <> '' AND invoice_date IS NOT NULL))` ``
+
+     `` - `CHECK (insp_total_qty IS NULL OR (insp_ok_qty + insp_scrap_qty + insp_damaged_qty = insp_total_qty))` ``
+
+``4. **Create `ticket_attachments`, `ticket_stage_history`, and `ticket_activity_logs`:**``
+
+   ``- `ticket_attachments`: `id UUID PK`, `ticket_id UUID FK CASCADE`, `brand_id UUID FK CASCADE`, `stage TEXT NOT NULL`, `file_name TEXT NOT NULL`, `file_type TEXT NOT NULL`, `file_size_bytes INT NOT NULL CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880)`, `storage_path TEXT NOT NULL`, `uploaded_by UUID NOT NULL REFERENCES app_users(id)`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`.``
+
+   ``- `ticket_stage_history`: `id UUID PK`, `ticket_id UUID FK CASCADE`, `brand_id UUID FK CASCADE`, `stage TEXT NOT NULL`, `assigned_to_user_id UUID REFERENCES app_users(id)`, `acted_by_user_id UUID REFERENCES app_users(id)`, `action TEXT NOT NULL`, `remarks TEXT`, `entered_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `completed_at TIMESTAMPTZ`. Composite index on `(brand_id, ticket_id, entered_at DESC)`.``
+
+   ``- `ticket_activity_logs`: `id UUID PK`, `ticket_id UUID FK CASCADE`, `brand_id UUID FK CASCADE`, `actor_user_id UUID REFERENCES app_users(id)`, `event_type TEXT NOT NULL`, `message TEXT NOT NULL`, `meta JSONB NOT NULL DEFAULT '{}'::jsonb`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`. Composite index on `(brand_id, ticket_id, created_at DESC)`.``
+
+`5. **RLS & Private Storage Bucket:**`
+
+   ``- Enable strict brand-isolated RLS on all new tables (internal approved users + Co-Brand Admins via `user_brand_memberships`; Super Admins `SELECT`-only; Transporters restricted to assigned tickets).``
+
+   ``- Create private Supabase Storage bucket `revlog-attachments` (5 MB file size limit, allowed MIME types: `image/jpeg`, `image/png`, `image/webp`, `application/pdf`) with brand-scoped folder RLS enforcing `{brand_id}/...` isolation.``
+
+``### Task 3: Shared Types (`packages/shared-types/`)``
+
+``- Add DTOs/interfaces for `CreateReturnTicketDto`, `CreateReturnLineItemDto`, `ReturnTicketCreatedDto`, `BulkItemValidationResultDto`, `BulkItemErrorDto`, `SignedUploadUrlRequestDto`, `SignedUploadUrlResponseDto`, and `ConfirmAttachmentDto`.``
+
+``### Task 4: NestJS API (`apps/api/src/modules/returns/` & `storage/`)``
+
+``- **Metadata Delete-Protection Registration:** Register `return_tickets` (`region_id`, `return_type_id`, `return_reason_id`, `return_sub_reason_id`, `purchase_duration_id`, `return_value_slab_id`) in the Step 3A delete-protection registry so deleting any metadata used by a return throws `409 Conflict` (*"There are records found or linked to this metadata so it cannot be deleted"*).``
+
+``- **RBAC:** Require `'INITIATOR' = ANY(user_brand_memberships.roles)` OR `user_brand_memberships.is_brand_admin = true` on all write endpoints (`POST`), block `GENERAL`-only users with `403`, and apply `ReadOnlySuperAdminGuard` (`403` for Super Admins).``
+
+``- **Tracker Lookup Endpoints (`GET /api/v1/tracker/create-options` or scoped active endpoints):**``
+
+  ``- `GET /api/v1/tracker/create-options`: Return **only** lightweight active Metadata groups + **Group Aliases** (including `RETURN_VALUE` slabs with `min_value`/`max_value` for live UI slab preview) — never dump `dealers` or `products` (which grow to lakhs of rows).``
+
+  ``- `GET /api/v1/tracker/dealers/search?q=<query>&limit=10`: On-demand active Dealer search (`status = true`, returning initial 10 active dealers when `q` is empty, or top 10 ranked matches with resolved `regionLabel` as the user types with `800ms` debounce).``
+
+  ``- `GET /api/v1/tracker/products/search?q=<query>&limit=5`: On-demand active Product search (`status = true`, returning top 5 ranked matches by Code/Name with `800ms` debounce once `>= 2` chars are typed, or immediately on `Enter`).``
+
+`- **Bulk Items Excel Template & Atomic Validation:**`
+
+  ``- `GET /api/v1/tracker/returns/bulk-items/template`: Generate `.xlsx` via `exceljs` with columns: `Invoice Number`, `Invoice Date (YYYY-MM-DD)`, `Product Code`, `Total Return Quantity`, `OK Qty`, `Scrap Qty`, `Damaged Qty` (plain-text `Product Code` without hidden `_Lookups` dropdowns so catalog size is unbounded, plus an `Instructions` sheet).``
+
+  ``- `POST /api/v1/tracker/returns/bulk-items/validate`: Parse `.xlsx` and validate **every row atomically** using batched DB lookups of only the unique uploaded `Product Code`s (mandatory `Invoice Number`, valid mandatory `Invoice Date`, `Product Code` exists in brand's **active** products, positive integer `Total Return Quantity`, `OK + Scrap + Damaged === Total`). Return `{ valid: false, errors: BulkItemErrorDto[], items: [] }` if **any** row has an error, or `{ valid: true, errors: [], items: [...with product_id, product_name, unit_price, line_total] }` if 100% pass.``
+
+``- **Create Return Endpoint (`POST /api/v1/tracker/returns`):**``
+
+  ``- Validate `dealer_id` is an **active** brand dealer; pull `region_id` directly from the dealer record.``
+
+  ``- Validate all metadata UUIDs belong to the brand (and `return_type_id -> return_reason_id -> return_sub_reason_id` parent-child consistency).``
+
+  ``- Validate every line item: `product_id` belongs to brand and `status = true`, mandatory `invoice_number` & `invoice_date`, `init_total_qty > 0`, and `init_ok_qty + init_scrap_qty + init_damaged_qty === init_total_qty`.``
+
+  ``- Compute `calculated_value = SUM(product.price * init_total_qty)` server-side and snapshot each product's `code`, `name`, and `price` into `return_line_items.unit_price_snapshot`.``
+
+  ``- Resolve `return_value_slab_id` from active `RETURN_VALUE` slabs using `initial_value`.``
+
+  ``- Derive 2-char `RETURN_TYPE` code (`meta.short_code` if set, else first letter of first two words if multi-word, else first two letters, uppercased) and call `next_return_code(brand_id, returnTypeCode)` for `return_code`.``
+
+  ``- **Normal Flow (`is_direct_to_warehouse = false`):** Call `DoaService.resolveNextApprover(...)` to set `current_stage = 'APPROVAL'` and `assigned_user_id = firstApprover` (or original Brand Owner fallback if zero DOA rules match). Insert initial `ticket_stage_history` (`APPROVAL`) and `ticket_activity_logs` (`CREATED`, plus `VALUE_OVERRIDDEN` if `initial_value !== calculated_value`).``
+
+  ``- **Direct-to-Warehouse Bypass (`is_direct_to_warehouse = true` — LP-09):** Auto-copy `init_total_qty`, `init_ok_qty`, `init_scrap_qty`, `init_damaged_qty` into `insp_*_qty` on every line item; set `current_stage = 'CLOSURE_TYPE_PENDING'`; set `assigned_user_id` to the brand's original Brand Owner (`brands.owner_email` -> `app_users.id`) so Brand Admin / Co-Brand Admins can assign CNAF/FOC/Warranty in Step 8; insert `ticket_stage_history` (`CLOSURE_TYPE_PENDING`) and automated `ticket_activity_logs` entries (`CREATED`, `DIRECT_TO_WAREHOUSE_BYPASS`, plus `VALUE_OVERRIDDEN` if applicable).``
+
+``- **Storage Signed Upload URLs & Attachment Registration (`apps/api/src/modules/storage/`):**``
+
+  ``- `POST /api/v1/tracker/storage/signed-upload-url`: Validate ticket belongs to brand, `fileSizeBytes <= 5242880`, allowed MIME type (`image/jpeg`, `image/png`, `image/webp`, `application/pdf`), and existing `ticket_attachments` count for `(ticket_id, stage)` is `< 5`. Generate signed Supabase Storage upload URL for `{brand_id}/{ticket_id}/{stage}/{uuid}-{sanitizedFilename}`.``
+
+  ``- `POST /api/v1/tracker/returns/:ticketId/attachments`: Confirm uploaded file metadata into `ticket_attachments` (re-verifying the 5-file and 5 MB caps) and log `ATTACHMENT_ADDED` in `ticket_activity_logs`.``
+
+``### Task 5: Angular iPad-First Return Creation Wizard (`apps/web/src/app/features/tracker/create-return/`)``
+
+``Follow `docs/design/DESIGN_SYSTEM.md`, Stitch tokens (zero hardcoded hex colors), Safari custom `<select>`, `<app-skeleton>` shimmer loaders (zero plain `"Loading..."` text), `>= 44px` iPad touch targets, `ChangeDetectionStrategy.OnPush`, Signals, and `@if`/`@for`:``
+
+``- Guard `/tracker/create` so only `INITIATOR` or Brand Admin / Co-Brand Admin can submit (if a `GENERAL`-only user or Super Admin in Read-Only mode opens it, display a clear read-only notice and disable submission).``
+
+`- **5-Step Guided iPad Wizard** with a clean top progress stepper (desktop & iPad landscape/portrait friendly, sticky bottom Back/Next bar):`
+
+  ``1. **Step 1 — Select Dealer:** Shows the initial 10 **active** dealers on open and filters via `800ms` debounced live API search (`>= 2` chars, or immediate on `Enter`, returning top 10 matches with stale-while-revalidate rendering so the list never flickers); selecting a dealer displays a crisp info card with its auto-pulled Region (labeled using the brand's custom `REGION` Group Alias), pickup address, and a `"Remove selected dealer"` button.``
+
+  `2. **Step 2 — Invoices & Products:** Clean toggle between:`
+
+     ``- **Manual Entry:** Add multiple line items using a single `800ms` debounced floating combobox **active** Product search bar (`>= 2` chars, or immediate on `Enter`, returning the top 5 matching products to select from without shifting layout), **mandatory** `Invoice Number` & `Invoice Date` inputs (with quick invoice-reuse helpers), `Total Qty`, `OK Qty`, `Scrap Qty`, `Damaged Qty`, and instant inline validation blocking `OK + Scrap + Damaged !== Total` (`LP-07`). Render the **Return Line Items** list **grouped by Invoice** showing total invoices added and product count + subtotal under each invoice, alongside running live `Calculated Value` (`SUM(price * total_qty)`).``
+
+     ``- **Bulk Excel Upload:** Download `.xlsx` Template button + file upload dropzone calling `/bulk-items/validate`; if any row fails, render a scrollable row-and-column red error table (0 items imported); if all pass, populate the line items list with full preview so user can inspect before clicking Next.``
+
+  `3. **Step 3 — Return Value & Classification:**`
+
+     ``- **Return Value (`initial_value`):** Pre-filled automatically from `SUM(price * qty)` with a clear caption *"Auto-calculated reference: ₹X (editable before submission)"* and a live badge showing the matched `RETURN_VALUE` metadata slab (e.g., `Matched Slab: 50K - 1L`).``
+
+     ``- Cascading dropdowns using brand **Group Aliases** (`Return Type` -> `Return Reason` -> optional `Return Sub-Reason`), optional `Purchase Duration`, and free-text `Description` (using `<app-skeleton>` while metadata loads).``
+
+  `4. **Step 4 — Attachments (Local Compression & Preview — Zero Orphaned Files):**`
+
+     ``- Install `browser-image-compression` in `apps/web`.``
+
+     ``- Allow up to **5 files** (`<= 5 MB` each; JPEG/PNG/WebP/PDF). Automatically compress images client-side (showing before → after compressed size, e.g., `3.4 MB → 420 KB`), hold files in memory with in-app image thumbnail / PDF preview and remove button, and show clear limit warnings if exceeding 5 files or 5 MB.``
+
+  `5. **Step 5 — Review & Submit:**`
+
+     `- Clean summary card of Dealer, Region, Line Items count & total qty, Calculated vs. Final Return Value + matched slab, Classification, and queued Attachments count.`
+
+     `- Prominent checkbox: **"This return is directly received at warehouse"** (with helper note explaining it bypasses Approval/Transport/Inspection and routes directly to Brand Admin for Closure Type assignment).`
+
+     ``- **Atomic Submit Flow:** Clicking **Submit Return** calls `POST /api/v1/tracker/returns` -> if queued attachments exist, requests signed upload URLs, uploads each compressed file to Supabase Storage, and registers `ticket_attachments` (showing clean progress state) -> displays a confirmation screen with the generated **`return_code`** (e.g., `SPT-SC-20261231-001`), assigned stage, and `"Create Another Return"` / `"Back to Tracker"` actions.``
+
+`### Task 6: Tests & Quality Gates`
+
+``- **Jest (`apps/api`):** Unit tests covering:``
+
+  ``- `next_return_code` format (`BRD-RT-YYYYMMDD-001`) and `RETURN_TYPE` 2-char derivation (multi-word, single-word, custom `short_code`).``
+
+  ``- `ReturnsService.create`: active dealer/product enforcement, mandatory invoice number/date enforcement, `OK + Scrap + Damaged !== Total` rejection (`LP-07`), `calculated_value` + `unit_price_snapshot` + `VALUE_OVERRIDDEN` audit log (`LP-08`), normal DOA routing vs. Direct-to-Warehouse auto-copy (`insp_*_qty`) & `CLOSURE_TYPE_PENDING` routing to Brand Owner (`LP-09`).``
+
+  `- Atomic Bulk Item Excel validation (0 items returned if 1 row has inactive/unknown Product Code, missing invoice date, or bad qty sum).`
+
+  `- Storage signed URL 5-file and 5 MB cap enforcement.`
+
+  ``- Metadata delete protection blocking deletion of metadata referenced by `return_tickets` (`409 Conflict`).``
+
+  ``- RBAC blocking `GENERAL`-only users and Super Admin Read-Only mode (`403`).``
+
+``- **Vitest (`apps/web`):** Unit tests for Wizard step validators (mandatory invoice fields, `OK + Scrap + Damaged == Total`), auto-calculated `initial_value` pre-fill + manual edit, bulk error table display, and 5-file attachment cap warning.``
+
+``- Run `npm run lint`, `npm run typecheck`, and `npm run test` — resolve all errors before finishing.``
 
 **Step 5 Verification Checklist (Before Proceeding):**
 
@@ -947,7 +1167,7 @@ Follow \`docs/design/DESIGN\_SYSTEM.md\` (Stitch tokens, zero hardcoded hex colo
    ``- Create strictly isolated SQL view `v_transporter_tickets` joining `return_tickets`, `brands`, `dealers`, `transporters`, and `transport_records` exposing ONLY: `ticket_id`, `return_code`, `brand_id`, `brand_name`, `warehouse_address`, `dealer_name`, `dealer_address`, `dealer_phone`, `current_stage`, `transporter_id`, `transporter_email`, pickup/docket fields, and a JSON aggregation of product SKU + `init_total_qty` (ZERO `initial_value`, `return_reason`, `description`, or internal comments — LP-02).``
 
 ``2. **NestJS Stage 2 Approval Endpoints (`apps/api/src/modules/returns/`):**``  
-   ``- `POST /api/v1/tracker/returns/:id/approve`: Verifies caller is current `assigned_user_id`. Logs approval, queries live `DoaService.resolveNextApprover()`. If another approver remains, updates `assigned_user_id`. If all approvers complete, closes `APPROVAL` stage TAT and evaluates active Transporters (`status = true`) where `ticket.region_id = ANY(transporters.region_ids)` (inactive transporters are excluded from new assignments while still able to complete already-assigned in-flight pickups):``  
+   ``- `POST /api/v1/tracker/returns/:id/approve`: Verifies caller is current `assigned_user_id`. Logs approval, queries live `DoaService.resolveNextApprover()`. If another approver remains, updates `assigned_user_id`. If all approvers complete, closes `APPROVAL` stage TAT and evaluates Transporters where `ticket.region = ANY(transporters.regions)`:``  
      ``- If `count == 1`: Auto-assigns transporter, moves to `PICKUP_PENDING`.``  
      ``- If `count > 1` OR `count == 0`: Moves to `TRANSPORT_ASSIGN` assigned to Brand Admin.``  
    ``- `POST /api/v1/tracker/returns/:id/reject`: Mandatory remarks. Transitions ticket to terminal `REJECTED`, sets `closed_at = now()`, locks ticket (`409 Conflict` on any future mutation).``  
@@ -1133,12 +1353,19 @@ Save this section into docs/playbook/RevLog\_2.0\_Locked\_DDL\_Addendum.sql so A
   `UNIQUE (brand_id, stage)`  
 `);`
 
-`-- 3. Stage Attachments (Step 5)`  
+`-- 3. Daily IST Return Code Counter, Tickets, Line Items, Stage Attachments & Audit Logs (Step 5)`  
+`CREATE TABLE return_code_counters (`  
+  `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,`  
+  `counter_date DATE NOT NULL,`  
+  `last_seq INT NOT NULL DEFAULT 0,`  
+  `PRIMARY KEY (brand_id, counter_date)`  
+`);`
+
 `CREATE TABLE ticket_attachments (`  
   `id UUID PRIMARY KEY DEFAULT gen_random_uuid(),`  
   `ticket_id UUID NOT NULL REFERENCES return_tickets(id) ON DELETE CASCADE,`  
   `brand_id UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,`  
-  `stage TEXT NOT NULL CHECK (stage IN ('INITIATION', 'WAREHOUSE', 'INSPECTION', 'CLOSURE')),`  
+  `stage TEXT NOT NULL,`  
   `file_name TEXT NOT NULL,`  
   `file_type TEXT NOT NULL,`  
   `file_size_bytes INT NOT NULL CHECK (file_size_bytes > 0 AND file_size_bytes <= 5242880),`  

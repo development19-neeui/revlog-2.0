@@ -94,6 +94,28 @@ export function parseReturnValueSlab(
   return { min_value: minVal, max_value: maxVal };
 }
 
+export function normalizeReturnTypeMeta(
+  meta: Record<string, unknown> | undefined | null,
+): Record<string, unknown> {
+  if (!meta || typeof meta !== 'object') {
+    return {};
+  }
+  const next: Record<string, unknown> = { ...meta };
+  const rawShort = next['short_code'];
+  if (rawShort === undefined || rawShort === null || String(rawShort).trim() === '') {
+    delete next['short_code'];
+    return next;
+  }
+  const normalized = String(rawShort).trim().toUpperCase();
+  if (!/^[A-Z0-9]{2}$/.test(normalized)) {
+    throw new BadRequestException(
+      'RETURN_TYPE short_code must be exactly 2 uppercase alphanumeric characters (e.g., "SC" or "WR")',
+    );
+  }
+  next['short_code'] = normalized;
+  return next;
+}
+
 export function doReturnValueSlabsOverlap(
   a: ReturnValueSlabMeta,
   b: ReturnValueSlabMeta,
@@ -276,6 +298,8 @@ export class MetadataService {
         await this.assertNoSlabOverlap(brandId, slab);
       }
       normalizedMeta = { min_value: slab.min_value, max_value: slab.max_value };
+    } else if (dto.metaKey === 'RETURN_TYPE') {
+      normalizedMeta = normalizeReturnTypeMeta(dto.meta);
     }
 
     const description = dto.description?.trim() || null;
@@ -368,6 +392,8 @@ export class MetadataService {
         await this.assertNoSlabOverlap(brandId, slab, id);
       }
       nextMeta = { min_value: slab.min_value, max_value: slab.max_value };
+    } else if (existing.meta_key === 'RETURN_TYPE') {
+      nextMeta = normalizeReturnTypeMeta(nextMeta);
     }
 
     const updatePayload: Record<string, unknown> = {

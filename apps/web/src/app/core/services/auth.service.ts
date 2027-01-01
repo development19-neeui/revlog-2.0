@@ -63,6 +63,20 @@ export class AuthService {
     );
   });
 
+  readonly canInitiateReturns = computed<boolean>(() => {
+    const profile = this.meSignal();
+    if (!profile || profile.isSuperAdmin || this.isReadOnlyBrandView()) {
+      return false;
+    }
+    if (profile.appUser?.userType === 'TRANSPORTER') {
+      return false;
+    }
+    if (this.isBrandAdmin()) {
+      return true;
+    }
+    return profile.roles.includes('INITIATOR');
+  });
+
   readonly isReadOnlyBrandView = computed<boolean>(() => {
     const profile = this.meSignal();
     return Boolean(
